@@ -15,7 +15,9 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as 
 // published voice-over clip of a cue of the film (tests/voice/voiceovers.test.ts).
 // /api/access-requests/count is the welcome page's count of places: it answers only { left, limit, full }
 // (tests/api/access-count.test.ts).
-const OPEN = new Set(["/api/auth/sign-in", "/api/auth/sign-out", "/api/auth/me", "/api/health", "/api/access-requests", "/api/access-requests/count", "/api/access-requests/details", "/api/events", "/api/auth2/[...all]", "/api/voiceovers/[cue]"]);
+// /api/integrations/twinscan/webhook receives server-to-server callbacks from TwinScan Studio and authenticates
+// with X-Shipwright-Signature HMAC-SHA256 using SHIPWRIGHT_SHARED_SECRET (src/lib/twinscan/client.test.ts).
+const OPEN = new Set(["/api/auth/sign-in", "/api/auth/sign-out", "/api/auth/me", "/api/health", "/api/access-requests", "/api/access-requests/count", "/api/access-requests/details", "/api/events", "/api/auth2/[...all]", "/api/voiceovers/[cue]", "/api/integrations/twinscan/webhook"]);
 
 /** Every route.ts under src/app/api, as its URL path, found on disk so a new route cannot be missed. */
 function routeFiles(dir = API_DIR): { file: string; path: string }[] {

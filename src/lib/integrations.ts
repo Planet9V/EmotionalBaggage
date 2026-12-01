@@ -5,6 +5,7 @@ import { q } from "@/lib/db";
 import { credentialSource, embeddingModel, reasoningModel, type ModelChoice, type Provider } from "@/lib/settings";
 import { printerFamily } from "@/lib/admin/printerFamilies";
 import { channelName } from "@/lib/channels/registry";
+import { getTwinscanConfig } from "@/lib/twinscan/client";
 
 type Source = "admin" | "environment" | "mixed" | null;
 
@@ -157,5 +158,21 @@ export async function listIntegrations(): Promise<Integration[]> {
       source: instagram.source,
       admin: "credentials",
     },
+    (() => {
+      const twinscan = getTwinscanConfig();
+      return {
+        key: "twinscan",
+        name: "TwinScan Studio",
+        purpose: "Design → 3D model & Production → Unit economics: hardware.envelope/v2 sync, Dual-Lens workbench, Snapmaker U1 4-toolhead .3MF jobs, and claim verification.",
+        env: ["TWINSCAN_API_URL", "SHIPWRIGHT_SHARED_SECRET", "NEXT_PUBLIC_TWINSCAN_STUDIO_URL"],
+        configured: twinscan.configured,
+        built: "yes" as const,
+        note: twinscan.configured
+          ? `Connected to ${twinscan.apiUrl} (${twinscan.hasSecret ? "HS256 JWT + HMAC webhooks enabled" : "dev mode without shared secret"}).`
+          : "Not configured. Set TWINSCAN_API_URL (and SHIPWRIGHT_SHARED_SECRET for signed requests/webhooks) to link TwinScan Studio.",
+        source: twinscan.configured ? ("environment" as const) : null,
+        admin: null,
+      };
+    })(),
   ];
 }

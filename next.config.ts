@@ -15,6 +15,17 @@ const isDev = process.env.NODE_ENV === "development";
  * The landing preview is an about:srcdoc frame, which inherits this policy; it has no scripts, inline styles
  * and data: images only. Nothing loads from another origin: fonts and the vendored wasm are served by the app.
  */
+function twinscanFrameOrigin(): string {
+  const raw = (process.env.NEXT_PUBLIC_TWINSCAN_STUDIO_URL ?? "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? ` ${parsed.origin}` : "";
+  } catch {
+    return "";
+  }
+}
+
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${isDev ? " 'unsafe-eval'" : ""}`,
@@ -24,7 +35,7 @@ const csp = [
   "connect-src 'self' blob: data:",
   "worker-src 'self' blob:",
   "media-src 'self' blob: data:",
-  "frame-src 'self'",
+  `frame-src 'self'${twinscanFrameOrigin()}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

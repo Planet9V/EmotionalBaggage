@@ -21,6 +21,7 @@ import { MissingList } from "./shared";
 import { EmptyState, ErrorLine, LoadingBlocks } from "@/components/ui/states";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Panel } from "@/components/ui/panel";
+import { TwinscanEconomicsCard } from "@/components/twinscan/TwinscanEconomicsCard";
 
 /** Batch sizes the chart always shows, plus every planned batch. */
 const LADDER = [1, 10, 100, 1000, 10000];
@@ -154,6 +155,8 @@ export function EconomicsView({ project }: ViewProps) {
           <MissingList items={unit.missing} />
         </div>
       </Panel>
+
+      <TwinscanEconomicsCard projectId={project.id} currency={currency} />
 
       <Panel compact id="channels" title="Margin by channel" description={`At a unit cost of the batch size above. Prices and fees come from the sales channels.`}>
         {channels.length ? (

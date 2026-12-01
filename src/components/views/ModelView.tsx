@@ -33,6 +33,7 @@ import { fileSlug } from "@/lib/format";
 import { LoadingBlocks } from "@/components/ui/states";
 import { Card } from "@/components/ui/Card";
 import { useDark } from "@/lib/useDark";
+import { TwinscanWorkbenchPanel } from "@/components/twinscan/TwinscanWorkbenchPanel";
 
 const ModelCanvas = dynamic(() => import("@/components/three/ModelCanvas"), {
   ssr: false,
@@ -199,6 +200,8 @@ export function ModelView({ project }: ViewProps) {
   return (
     <div className="flex flex-col gap-6">
       {(error || writeError) && <p className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{error || writeError}</p>}
+
+      <TwinscanWorkbenchPanel projectId={project.id} />
 
       <div className="grid gap-4 xl:grid-cols-[240px_minmax(0,1fr)_320px]">
         {/* Parts list */}
