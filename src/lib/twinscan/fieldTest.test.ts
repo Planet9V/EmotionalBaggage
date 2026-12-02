@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildFieldTestAcceptanceItem,
   defaultDeviceLinkProtocol,
   detectTelemetryFormat,
   extractDeviceLinkProtocol,
@@ -232,5 +233,49 @@ describe("Generalized Multi-Device Link Protocol helpers", () => {
         detail: "Voltage dipped below 3.30V floor",
       },
     ]);
+  });
+
+  it("formats field-test evaluations into Stage 4 STORE.tests rows with ft-* keys", () => {
+    const passRow = buildFieldTestAcceptanceItem({
+      twinscanProjectId: "mb_c54f4053",
+      runLabel: "EVT Duo Smoke",
+      evaluatedAtIso: "2026-12-01T23:00:00.000Z",
+      result: {
+        passed: true,
+        summary: "PASS: All link & rail gates satisfied",
+        event_count: 6,
+        metrics: { packets_valid: 4 },
+        evidence_items: [
+          {
+            check_id: "crc",
+            title: "Packet CRC",
+            status: "pass",
+            metric: "4/4",
+            expected: "0 invalid",
+          },
+        ],
+      },
+    });
+    expect(passRow.section).toBe("prototype/tests");
+    expect(passRow.status).toBe("pass");
+    expect(passRow.title).toBe("Field test: EVT Duo Smoke");
+    expect(passRow.data.key).toBe("ft-mb-c54f4053");
+    expect(passRow.data.source).toBe("twinscan_field_test");
+    expect(passRow.data.twinscan_project_id).toBe("mb_c54f4053");
+    expect(passRow.body).toContain("PASS Packet CRC");
+
+    const failRow = buildFieldTestAcceptanceItem({
+      twinscanProjectId: "mb_custom_VERY_LONG_PROJECT_IDENTIFIER_STRING_123456",
+      result: {
+        passed: false,
+        summary: "FAIL: Brownout",
+        event_count: 2,
+        metrics: {},
+        evidence_items: [],
+      },
+    });
+    expect(failRow.status).toBe("fail");
+    expect(failRow.data.key.length).toBeLessThanOrEqual(40);
+    expect(failRow.data.key.startsWith("ft-")).toBe(true);
   });
 });

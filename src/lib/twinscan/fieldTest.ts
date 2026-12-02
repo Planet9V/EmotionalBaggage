@@ -393,6 +393,83 @@ export function detectTelemetryFormat(
   return "auto";
 }
 
+/** Normalized `STORE.tests` (`prototype/tests`) item payload written from a field-test evaluation. */
+export interface FieldTestAcceptanceItemSpec {
+  section: "prototype/tests";
+  title: string;
+  body: string;
+  status: "pass" | "fail";
+  data: {
+    key: string;
+    pass: string;
+    source: "twinscan_field_test";
+    twinscan_project_id: string;
+    passed: boolean;
+    event_count: number;
+    run_label: string | null;
+    evaluated_at: string;
+    metrics: Record<string, unknown>;
+  };
+}
+
+function slugifyFieldTestKey(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const suffix = (cleaned || "unit").slice(0, 37).replace(/-+$/g, "");
+  return `ft-${suffix || "unit"}`;
+}
+
+/**
+ * Formats a Hardware Engine field-test evaluation result into a Shipwright Stage 4
+ * `STORE.tests` (`prototype/tests`) acceptance-test item so Builds & Stage 4-7 gates
+ * stay traceable to persisted hardware telemetry evidence.
+ *
+ * @param params - TwinScan project ID, evaluation result, and optional run label / timestamp.
+ * @returns Canonical acceptance-test row payload with `"pass"` / `"fail"` status and `ft-*` key.
+ */
+export function buildFieldTestAcceptanceItem(params: {
+  twinscanProjectId: string;
+  result: Pick<TwinscanFieldTestResult, "passed" | "summary" | "event_count" | "metrics" | "checks" | "evidence_items">;
+  runLabel?: string;
+  evaluatedAtIso?: string;
+}): FieldTestAcceptanceItemSpec {
+  const key = slugifyFieldTestKey(params.twinscanProjectId);
+  const label = params.runLabel?.trim() || params.twinscanProjectId.trim();
+  const status: "pass" | "fail" = params.result.passed ? "pass" : "fail";
+  const checks = normalizeFieldTestEvidence(params.result as TwinscanFieldTestResult);
+  const checkLines = checks.slice(0, 6).map(
+    (c) => `- ${c.passed ? "PASS" : "FAIL"} ${c.title}: ${c.measured} (expected ${c.expected})`
+  );
+  const body = [
+    `${params.result.summary} (${params.result.event_count} events parsed)`,
+    ...checkLines,
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 1800);
+
+  return {
+    section: "prototype/tests",
+    title: `Field test: ${label}`.slice(0, 180),
+    body,
+    status,
+    data: {
+      key,
+      pass: "Zero brownouts, RSSI hysteresis verified, and valid CRC telemetry frames",
+      source: "twinscan_field_test",
+      twinscan_project_id: params.twinscanProjectId.trim(),
+      passed: Boolean(params.result.passed),
+      event_count: Number(params.result.event_count ?? 0),
+      run_label: params.runLabel?.trim() || null,
+      evaluated_at: params.evaluatedAtIso ?? new Date().toISOString(),
+      metrics: params.result.metrics ?? {},
+    },
+  };
+}
+
 /**
  * Normalizes field-test checks and evidence items from any Hardware Engine response shape
  * into consistent UI rows.

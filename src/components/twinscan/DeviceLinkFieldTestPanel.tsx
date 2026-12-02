@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorLine } from "@/components/ui/states";
 import { api } from "@/lib/client";
+import { STORE } from "@/lib/domain/schemas";
 import { keys } from "@/lib/queries";
 import type { HardwareEnvelopeV2, TwinscanFieldTestResult } from "@/lib/twinscan/client";
 import {
@@ -208,6 +209,7 @@ export function DeviceLinkFieldTestPanel({
       });
       setResult(res);
       await qc.invalidateQueries({ queryKey: keys.events(shipwrightProjectId) });
+      await qc.invalidateQueries({ queryKey: keys.items(shipwrightProjectId, STORE.tests) });
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Field-test evaluation request failed.");
     } finally {
@@ -489,6 +491,9 @@ export function DeviceLinkFieldTestPanel({
                 <StatusBadge tone={result.passed ? "success" : "danger"}>
                   {result.passed ? "LAUNCH GATE PASS" : "LAUNCH GATE FAIL"}
                 </StatusBadge>
+                {result.shipwright_test_key && (
+                  <StatusBadge tone="neutral">Gate test: {result.shipwright_test_key}</StatusBadge>
+                )}
                 <span className="text-xs font-medium text-primary">{result.summary}</span>
               </div>
               <span className="font-mono text-xs text-secondary">{result.event_count} events parsed</span>

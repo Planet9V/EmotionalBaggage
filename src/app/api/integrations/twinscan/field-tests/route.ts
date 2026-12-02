@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { body as readBody, route, sessionOf } from "@/lib/api/route";
-import { audit, logEvent, q } from "@/lib/db";
+import { audit, ITEM_COLS, logEventIn, q, tx, type ItemRow } from "@/lib/db";
+import { STORE } from "@/lib/domain/schemas";
 import { submitTwinscanFieldTest } from "@/lib/twinscan/client";
+import { buildFieldTestAcceptanceItem } from "@/lib/twinscan/fieldTest";
 import { resolveSessionWorkspaceId } from "@/lib/twinscan/workspace";
+import { demoteBrokenBuilds } from "@/lib/trace/links";
 
 const fieldTestBody = z.object({
   project_id: z.string().trim().min(1).max(128),
@@ -16,8 +19,9 @@ const fieldTestBody = z.object({
 
 /**
  * Evaluates a multi-device field-test telemetry capture against the Hardware Engine
- * (`POST /api/microbit/projects/{project_id}/field-tests`) and logs verified pass/fail
- * launch-gate evidence into Shipwright's `events` and `audit_log` tables.
+ * (`POST /api/microbit/projects/{project_id}/field-tests`), upserts a Stage 4 `STORE.tests`
+ * acceptance-test row for linked concepts, and logs launch-gate evidence into Shipwright's
+ * `events` and `audit_log` tables.
  */
 export const POST = route(async (req: Request) => {
   const session = sessionOf(req);
@@ -63,6 +67,9 @@ export const POST = route(async (req: Request) => {
     evidence_items: result.evidence_items,
   };
 
+  let shipwrightTestItemId: number | undefined;
+  let shipwrightTestKey: string | undefined;
+
   try {
     const shipwrightId = (b.shipwright_project_id ?? "").trim();
     let linkedConcept = false;
@@ -72,7 +79,48 @@ export const POST = route(async (req: Request) => {
     }
 
     if (linkedConcept) {
-      await logEvent(shipwrightId, action, summary, detail);
+      const spec = buildFieldTestAcceptanceItem({
+        twinscanProjectId: b.project_id,
+        result,
+        runLabel: b.run_label,
+      });
+      const persisted = await tx(async (c) => {
+        const existing = await c.query<ItemRow>(
+          `SELECT ${ITEM_COLS} FROM items WHERE project_id=$1 AND section=$2 AND data->>'key'=$3 FOR UPDATE`,
+          [shipwrightId, STORE.tests, spec.data.key]
+        );
+        let row: ItemRow;
+        if (existing.rows.length > 0) {
+          const prev = existing.rows[0];
+          const upd = await c.query<ItemRow>(
+            `UPDATE items
+             SET title=$2, body=$3, data=$4, status=$5, updated_at=now()
+             WHERE id=$1
+             RETURNING ${ITEM_COLS}`,
+            [prev.id, spec.title, spec.body, JSON.stringify(spec.data), spec.status]
+          );
+          row = upd.rows[0];
+          if (prev.status !== spec.status) {
+            await demoteBrokenBuilds(c, shipwrightId);
+          }
+        } else {
+          const ins = await c.query<ItemRow>(
+            `INSERT INTO items (project_id, section, title, body, data, status, sort)
+             VALUES ($1,$2,$3,$4,$5,$6,(SELECT COALESCE(MAX(sort),0)+1 FROM items WHERE project_id=$1))
+             RETURNING ${ITEM_COLS}`,
+            [shipwrightId, STORE.tests, spec.title, spec.body, JSON.stringify(spec.data), spec.status]
+          );
+          row = ins.rows[0];
+        }
+        await logEventIn(c, shipwrightId, action, summary, {
+          ...detail,
+          shipwright_test_item_id: Number(row.id),
+          shipwright_test_key: spec.data.key,
+        });
+        return row;
+      });
+      shipwrightTestItemId = Number(persisted.id);
+      shipwrightTestKey = spec.data.key;
     } else {
       await audit({
         actor: session.username,
@@ -86,5 +134,12 @@ export const POST = route(async (req: Request) => {
     console.error("[twinscan.field-tests] Failed to persist field-test evidence:", err);
   }
 
-  return NextResponse.json(result, { status: 200 });
+  return NextResponse.json(
+    {
+      ...result,
+      ...(shipwrightTestItemId !== undefined ? { shipwright_test_item_id: shipwrightTestItemId } : {}),
+      ...(shipwrightTestKey ? { shipwright_test_key: shipwrightTestKey } : {}),
+    },
+    { status: 200 }
+  );
 });

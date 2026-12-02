@@ -890,6 +890,8 @@ export interface TwinscanFieldTestResult {
   metrics: Record<string, unknown>;
   checks?: TwinscanFieldTestCheck[];
   evidence_items: TwinscanFieldTestEvidence[];
+  shipwright_test_item_id?: number;
+  shipwright_test_key?: string;
   status?: number;
   error?: string;
 }
