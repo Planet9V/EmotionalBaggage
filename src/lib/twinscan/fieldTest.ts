@@ -515,3 +515,27 @@ export function normalizeFieldTestEvidence(result: TwinscanFieldTestResult): Nor
     detail: c.detail ?? "",
   }));
 }
+
+/**
+ * Normalizes a catalog collection returned by TwinScan Studio (`/api/microbit/catalog`)
+ * whether the backend returns an array or an ID-keyed object dictionary (as `boards` does).
+ *
+ * @param raw - Array or record of catalog items, or undefined/null.
+ * @returns Normalized array of items with guaranteed `id` string fields.
+ */
+export function normalizeCatalogList<T extends { id?: string }>(
+  raw: T[] | Record<string, T> | null | undefined
+): Array<T & { id: string }> {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .filter((item): item is T => Boolean(item && typeof item === "object"))
+      .map((item, idx) => ({ ...item, id: String(item.id || idx) }));
+  }
+  if (typeof raw === "object") {
+    return Object.entries(raw)
+      .filter(([, item]) => Boolean(item && typeof item === "object"))
+      .map(([key, item]) => ({ ...item, id: String(item.id || key) }));
+  }
+  return [];
+}

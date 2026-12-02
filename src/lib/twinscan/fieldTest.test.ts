@@ -4,6 +4,7 @@ import {
   defaultDeviceLinkProtocol,
   detectTelemetryFormat,
   extractDeviceLinkProtocol,
+  normalizeCatalogList,
   normalizeDeviceLinkProtocol,
   normalizeFieldTestEvidence,
   resolveVoiceoverCueUrl,
@@ -277,5 +278,18 @@ describe("Generalized Multi-Device Link Protocol helpers", () => {
     expect(failRow.status).toBe("fail");
     expect(failRow.data.key.length).toBeLessThanOrEqual(40);
     expect(failRow.data.key.startsWith("ft-")).toBe(true);
+  });
+
+  it("normalizes both keyed board dictionaries and array collections safely", () => {
+    const fromDict = normalizeCatalogList({
+      xiao_esp32s3: { id: "xiao_esp32s3", name: "XIAO ESP32S3" },
+      microbit_v2: { name: "micro:bit v2" },
+    });
+    expect(fromDict).toHaveLength(2);
+    expect(fromDict.find((b) => b.id === "microbit_v2")?.name).toBe("micro:bit v2");
+
+    const fromArr = normalizeCatalogList([{ id: "acc_1", name: "IMU" }]);
+    expect(fromArr).toEqual([{ id: "acc_1", name: "IMU" }]);
+    expect(normalizeCatalogList(null)).toEqual([]);
   });
 });

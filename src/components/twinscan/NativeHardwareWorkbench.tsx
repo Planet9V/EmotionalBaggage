@@ -30,6 +30,7 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ErrorLine } from "@/components/ui/states";
 import { downloadFile } from "@/lib/download";
 import type { HardwareEnvelopeV2 } from "@/lib/twinscan/client";
+import { normalizeCatalogList } from "@/lib/twinscan/fieldTest";
 import type { PreviewPartBox, PreviewRenderMode } from "./NativeThreePreview";
 
 const NativeThreePreview = dynamic(
@@ -79,8 +80,8 @@ interface CatalogAccessory {
 }
 
 interface CatalogResponse {
-  boards?: CatalogBoard[];
-  accessories?: CatalogAccessory[];
+  boards?: CatalogBoard[] | Record<string, CatalogBoard>;
+  accessories?: CatalogAccessory[] | Record<string, CatalogAccessory>;
 }
 
 interface ParsedDesignBlueprint {
@@ -251,9 +252,18 @@ export function NativeHardwareWorkbench({
     staleTime: 60_000,
   });
 
-  const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
-  const boards = useMemo(() => catalogQuery.data?.boards ?? [], [catalogQuery.data]);
-  const accessories = useMemo(() => catalogQuery.data?.accessories ?? [], [catalogQuery.data]);
+  const projects = useMemo(
+    () => (Array.isArray(projectsQuery.data) ? projectsQuery.data : []),
+    [projectsQuery.data]
+  );
+  const boards = useMemo(
+    () => normalizeCatalogList(catalogQuery.data?.boards),
+    [catalogQuery.data]
+  );
+  const accessories = useMemo(
+    () => normalizeCatalogList(catalogQuery.data?.accessories),
+    [catalogQuery.data]
+  );
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === linkedProjectId) ?? projects[0] ?? null,
