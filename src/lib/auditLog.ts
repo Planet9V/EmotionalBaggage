@@ -38,7 +38,7 @@ const COLS = `id::int AS id, at, actor, project_id AS "projectId", project_name 
  * (accounts, workspaces, platform administration). Anyone else reading the install-wide log does not get them.
  */
 const ADMIN_ONLY_SETTINGS = ["mail.smtp", "voice.tts", "plans.catalogue"];
-const ADMIN_ONLY_PROVIDERS = ["stripe", "smtp", "kokoro", "voice"];
+const ADMIN_ONLY_PROVIDERS = ["stripe", "smtp", "kokoro", "voice", "twinscan"];
 const RESTRICTED = `NOT (
   (action LIKE 'setting.%' AND detail->>'key' = ANY(?))
   OR (action LIKE 'credential.%' AND detail->>'provider' = ANY(?))

@@ -7,6 +7,7 @@ import {
   TWINSCAN_JOB_TYPES,
   type TwinscanJobType,
 } from "@/lib/twinscan/client";
+import { resolveSessionWorkspaceId } from "@/lib/twinscan/workspace";
 
 type Ctx = { params: Promise<{ jobType: string }> };
 
@@ -36,6 +37,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const jobType = rawType as TwinscanJobType;
   const b = await readBody(req, jobRequestBody);
 
+  const workspaceId = await resolveSessionWorkspaceId(session);
   const result = await runTwinscanJob(
     jobType,
     {
@@ -45,7 +47,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
       include_artifact_b64: b.include_artifact_b64,
       fmt: b.fmt,
     },
-    { actor: session.username, projectId: b.project_id }
+    { actor: session.username, workspaceId, projectId: b.project_id }
   );
 
   if (!result.configured) {

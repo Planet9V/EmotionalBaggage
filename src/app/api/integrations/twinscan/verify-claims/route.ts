@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { body as readBody, route, sessionOf } from "@/lib/api/route";
 import { verifyTwinscanClaims } from "@/lib/twinscan/client";
+import { resolveSessionWorkspaceId } from "@/lib/twinscan/workspace";
 
 const claimSchema = z.object({
   id: z.string().trim().min(1).max(64),
@@ -24,10 +25,12 @@ export const POST = route(async (req: Request) => {
   const session = sessionOf(req);
   const b = await readBody(req, verifyClaimsBody);
 
+  const workspaceId = await resolveSessionWorkspaceId(session);
   const result = await verifyTwinscanClaims(b.claims, {
     researchModel: b.research_model,
     projectId: b.projectId ?? "",
     actor: session.username,
+    workspaceId,
   });
 
   if (!result.configured) {

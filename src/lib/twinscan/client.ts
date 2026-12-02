@@ -6,7 +6,9 @@
  * `console.error`, retry up to 3 times on transient errors, and degrade gracefully
  * with `{ configured: false }` when `TWINSCAN_API_URL` is unset.
  */
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { q } from "@/lib/db";
+import { getCredential, getSetting, SETTING } from "@/lib/settings";
 
 /** Canonical hardware envelope schema version shared with TwinScan Studio. */
 export const HARDWARE_ENVELOPE_SCHEMA_VERSION = "hardware.envelope/v2" as const;
@@ -279,13 +281,20 @@ function resolveSecret(explicitSecret?: string): string {
   return (process.env.SHIPWRIGHT_SHARED_SECRET ?? "").trim();
 }
 
+function resolveEnvApiUrl(): string | null {
+  return normalizeHttpUrl(process.env.TWINSCAN_API_URL) ?? normalizeHttpUrl(process.env.PLANNER_URL);
+}
+
 /**
  * Reads TwinScan Studio connection settings from environment variables.
  *
- * @returns Normalized configuration indicating whether TwinScan API and Studio UI URLs are set.
+ * Falls back from `TWINSCAN_API_URL` to `PLANNER_URL` so consolidated 3-service
+ * deployments (`hardware-engine` / `planner`) work without duplicate URL vars.
+ *
+ * @returns Normalized configuration indicating whether the hardware engine URL is set.
  */
 export function getTwinscanConfig(): TwinscanConfig {
-  const apiUrl = normalizeHttpUrl(process.env.TWINSCAN_API_URL);
+  const apiUrl = resolveEnvApiUrl();
   const studioUrl = normalizeHttpUrl(process.env.NEXT_PUBLIC_TWINSCAN_STUDIO_URL);
   return {
     configured: apiUrl !== null,
@@ -293,6 +302,93 @@ export function getTwinscanConfig(): TwinscanConfig {
     studioUrl,
     hasSecret: resolveSecret().length > 0,
   };
+}
+
+/**
+ * Resolves the active Hardware Engine (TwinScan) base URL across explicit overrides,
+ * `TWINSCAN_API_URL`, `PLANNER_URL`, and the Admin `planner.url` Postgres setting.
+ *
+ * @param explicitUrl - Optional explicit base URL override (e.g. from unit tests).
+ * @returns Normalized `http://` or `https://` base URL without trailing slash, or `null`.
+ */
+export async function resolveTwinscanUrl(explicitUrl?: string | null): Promise<string | null> {
+  if (explicitUrl !== undefined) return normalizeHttpUrl(explicitUrl);
+  const fromEnv = resolveEnvApiUrl();
+  if (fromEnv) return fromEnv;
+  if (process.env.DATABASE_URL?.trim()) {
+    try {
+      const saved = await getSetting<string | null>(SETTING.plannerUrl, null);
+      const normalized = typeof saved === "string" ? normalizeHttpUrl(saved) : null;
+      if (normalized) return normalized;
+    } catch (err) {
+      console.error("[twinscan] Failed to read planner.url from Postgres settings:", err);
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the shared HS256 JWT / HMAC webhook secret from PostgreSQL `credentials`
+ * (`provider='twinscan', field='sharedSecret'`), falling back to `SHIPWRIGHT_SHARED_SECRET`.
+ *
+ * When unset and `DATABASE_URL` is active, automatically generates a 256-bit hex secret
+ * and stores it in PostgreSQL `credentials` using `ON CONFLICT DO NOTHING` so both local
+ * Docker Compose and Railway deployments operate with zero secret environment variables.
+ *
+ * @param explicitSecret - Optional secret override for tests or explicit signing.
+ * @returns Active shared secret string, or `null` when unavailable without a database.
+ */
+export async function ensureTwinscanSecret(explicitSecret?: string): Promise<string | null> {
+  if (explicitSecret !== undefined) {
+    const trimmed = explicitSecret.trim();
+    return trimmed || null;
+  }
+
+  const dbActive = Boolean(process.env.DATABASE_URL?.trim());
+  if (!dbActive) {
+    const envSecret = resolveSecret();
+    return envSecret || null;
+  }
+
+  try {
+    const existing = await getCredential("twinscan", "sharedSecret");
+    if (existing && existing.trim()) {
+      return existing.trim();
+    }
+  } catch (err) {
+    console.error("[twinscan] Failed to read twinscan.sharedSecret from Postgres credentials:", err);
+    const envFallback = resolveSecret();
+    return envFallback || null;
+  }
+
+  const generated = randomBytes(32).toString("hex");
+  let boundOrigin: string | null = null;
+  const apiUrl = await resolveTwinscanUrl();
+  if (apiUrl) {
+    try {
+      boundOrigin = new URL(apiUrl).origin.toLowerCase();
+    } catch {
+      boundOrigin = null;
+    }
+  }
+
+  try {
+    await q(
+      `INSERT INTO credentials (provider, field, value, bound_origin)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (provider, field) DO NOTHING`,
+      ["twinscan", "sharedSecret", generated, boundOrigin]
+    );
+    const rows = await q<{ value: string }>(
+      "SELECT value FROM credentials WHERE provider=$1 AND field=$2",
+      ["twinscan", "sharedSecret"]
+    );
+    const stored = rows[0]?.value?.trim();
+    return stored || generated;
+  } catch (err) {
+    console.error("[twinscan] Failed to persist auto-generated twinscan.sharedSecret:", err);
+    return resolveSecret() || null;
+  }
 }
 
 /**
@@ -387,11 +483,12 @@ async function requestTwinscanJson<T>(
   const timeoutMs = opts.timeoutMs ?? 15_000;
   const url = `${baseUrl}${path}`;
 
+  const resolvedSecret = opts.secret !== undefined ? opts.secret : ((await ensureTwinscanSecret()) ?? undefined);
   const token = mintShipwrightJwt({
-    workspaceId: opts.workspaceId ?? "shipwright",
+    workspaceId: opts.workspaceId ?? "default",
     projectId: opts.projectId ?? "",
     actor: opts.actor ?? "shipwright_web",
-    secret: opts.secret,
+    secret: resolvedSecret,
   });
 
   const headers: Record<string, string> = {
@@ -457,28 +554,28 @@ async function requestTwinscanJson<T>(
   return { ok: false, status: lastStatus, error: lastError };
 }
 
-function resolveBaseUrl(opts: TwinscanCallOptions): string | null {
-  if (opts.apiUrl !== undefined) return normalizeHttpUrl(opts.apiUrl);
-  return getTwinscanConfig().apiUrl;
+async function resolveBaseUrl(opts: TwinscanCallOptions): Promise<string | null> {
+  return resolveTwinscanUrl(opts.apiUrl);
 }
 
 /**
  * Checks TwinScan Studio bridge health (`GET /api/integrations/shipwright/health`).
  *
- * Returns `{ configured: false, ok: false }` without making network calls when `TWINSCAN_API_URL` is unset.
+ * Returns `{ configured: false, ok: false }` without making network calls when neither
+ * `TWINSCAN_API_URL` nor `PLANNER_URL` is configured.
  *
  * @param opts - Optional request context, URL override, and retry configuration.
  * @returns Typed health status including Studio UI URL and supported job list.
  */
 export async function getTwinscanHealth(opts: TwinscanCallOptions = {}): Promise<TwinscanHealthResult> {
   const cfg = getTwinscanConfig();
-  const baseUrl = resolveBaseUrl(opts);
+  const baseUrl = await resolveBaseUrl(opts);
   if (!baseUrl) {
     return {
       configured: false,
       ok: false,
       studioUrl: cfg.studioUrl,
-      error: "TwinScan Studio is not configured (set TWINSCAN_API_URL).",
+      error: "Hardware Engine (TwinScan) is not configured (set TWINSCAN_API_URL or PLANNER_URL).",
     };
   }
 
@@ -527,14 +624,14 @@ export async function getTwinscanEnvelope(
   projectId: string,
   opts: TwinscanCallOptions & { includeSiblings?: boolean } = {}
 ): Promise<TwinscanEnvelopeResult> {
-  const baseUrl = resolveBaseUrl(opts);
+  const baseUrl = await resolveBaseUrl(opts);
   if (!baseUrl) {
     return {
       configured: false,
       ok: false,
       linked: false,
       envelope: null,
-      error: "TwinScan Studio is not configured (set TWINSCAN_API_URL).",
+      error: "Hardware Engine (TwinScan) is not configured (set TWINSCAN_API_URL or PLANNER_URL).",
     };
   }
 
@@ -578,13 +675,13 @@ export async function syncTwinscanEnvelope(
   envelope: HardwareEnvelopeV2 | Record<string, unknown>,
   opts: TwinscanCallOptions & { force?: boolean } = {}
 ): Promise<TwinscanSyncResult> {
-  const baseUrl = resolveBaseUrl(opts);
+  const baseUrl = await resolveBaseUrl(opts);
   if (!baseUrl) {
     return {
       configured: false,
       ok: false,
       envelope: null,
-      error: "TwinScan Studio is not configured (set TWINSCAN_API_URL).",
+      error: "Hardware Engine (TwinScan) is not configured (set TWINSCAN_API_URL or PLANNER_URL).",
     };
   }
 
@@ -631,14 +728,14 @@ export async function verifyTwinscanClaims(
   claims: TwinscanClaimInput[],
   opts: TwinscanCallOptions & { researchModel?: string } = {}
 ): Promise<TwinscanVerifyClaimsResult> {
-  const baseUrl = resolveBaseUrl(opts);
+  const baseUrl = await resolveBaseUrl(opts);
   if (!baseUrl) {
     return {
       configured: false,
       ok: false,
       verified_count: 0,
       results: [],
-      error: "TwinScan Studio is not configured (set TWINSCAN_API_URL).",
+      error: "Hardware Engine (TwinScan) is not configured (set TWINSCAN_API_URL or PLANNER_URL).",
     };
   }
 
@@ -690,13 +787,13 @@ export async function runTwinscanJob(
   payload: TwinscanJobRequest,
   opts: TwinscanCallOptions = {}
 ): Promise<TwinscanJobResult> {
-  const baseUrl = resolveBaseUrl(opts);
+  const baseUrl = await resolveBaseUrl(opts);
   if (!baseUrl) {
     return {
       configured: false,
       ok: false,
       job_type: jobType,
-      error: "TwinScan Studio is not configured (set TWINSCAN_API_URL).",
+      error: "Hardware Engine (TwinScan) is not configured (set TWINSCAN_API_URL or PLANNER_URL).",
     };
   }
 
@@ -740,5 +837,304 @@ export async function runTwinscanJob(
     artifact_b64: res.data.artifact_b64,
     webhook: res.data.webhook,
     status: res.status,
+  };
+}
+
+/** Evidence item returned from a field-test evaluation run. */
+export interface TwinscanFieldTestEvidence {
+  check_id?: string;
+  check?: string;
+  title?: string;
+  status?: "pass" | "fail";
+  passed?: boolean;
+  metric?: string | number | null;
+  measured?: string | number | null;
+  expected?: string | number | null;
+  detail?: string;
+}
+
+/** Check row returned from a field-test evaluation run. */
+export interface TwinscanFieldTestCheck {
+  id: string;
+  name: string;
+  passed: boolean;
+  actual?: string | number | null;
+  expected?: string | number | null;
+  detail?: string;
+}
+
+/** Payload sent to evaluate a multi-device field-test telemetry capture. */
+export interface TwinscanFieldTestRequest {
+  /** Hardware engine project ID (e.g. `mb_c54f4053`). */
+  project_id: string;
+  /** Raw WebSerial, CSV, or JSON telemetry text. */
+  raw_text: string;
+  /** Input format (`auto`, `jsonl`, `csv`, `json`, or `kv`). */
+  fmt?: "auto" | "jsonl" | "csv" | "json" | "kv";
+  /** Optional acceptance criteria overrides. */
+  criteria?: Record<string, unknown>;
+  /** Optional Shipwright concept ID for activity & audit trail logging. */
+  shipwright_project_id?: string;
+  /** Optional label for the test run (e.g. `"EVT bench capture #2"`). */
+  run_label?: string;
+}
+
+/** Evaluated field-test launch-gate verdict returned from the Hardware Engine. */
+export interface TwinscanFieldTestResult {
+  configured: boolean;
+  ok: boolean;
+  passed: boolean;
+  project_id: string;
+  summary: string;
+  event_count: number;
+  metrics: Record<string, unknown>;
+  checks?: TwinscanFieldTestCheck[];
+  evidence_items: TwinscanFieldTestEvidence[];
+  status?: number;
+  error?: string;
+}
+
+/**
+ * Submits raw multi-device telemetry to `POST /api/microbit/projects/{project_id}/field-tests`
+ * with HS256 JWT tenant auth, stderr logging, and up to 3 retry attempts.
+ *
+ * @param payload - Project ID, raw telemetry capture, and optional acceptance criteria.
+ * @param opts - Auth context (`workspaceId`, `actor`) and retry/timeout configuration.
+ * @returns Evaluated pass/fail field-test verdict and evidence items.
+ */
+export async function submitTwinscanFieldTest(
+  payload: TwinscanFieldTestRequest,
+  opts: TwinscanCallOptions = {}
+): Promise<TwinscanFieldTestResult> {
+  const baseUrl = await resolveBaseUrl(opts);
+  if (!baseUrl) {
+    return {
+      configured: false,
+      ok: false,
+      passed: false,
+      project_id: payload.project_id,
+      summary: "Hardware Engine (TwinScan) is not configured (set TWINSCAN_API_URL or PLANNER_URL).",
+      event_count: 0,
+      metrics: {},
+      checks: [],
+      evidence_items: [],
+      error: "Hardware Engine (TwinScan) is not configured (set TWINSCAN_API_URL or PLANNER_URL).",
+    };
+  }
+
+  const res = await requestTwinscanJson<{
+    ok?: boolean;
+    passed?: boolean;
+    summary?: string;
+    event_count?: number;
+    parse_info?: { parsed_count?: number };
+    metrics?: Record<string, unknown>;
+    checks?: TwinscanFieldTestCheck[];
+    evidence_items?: TwinscanFieldTestEvidence[];
+    evaluation?: {
+      passed?: boolean;
+      summary?: string;
+      event_count?: number;
+      parse_info?: { parsed_count?: number };
+      metrics?: Record<string, unknown>;
+      checks?: TwinscanFieldTestCheck[];
+      evidence_items?: TwinscanFieldTestEvidence[];
+    };
+  }>(
+    baseUrl,
+    `/api/microbit/projects/${encodeURIComponent(payload.project_id)}/field-tests`,
+    {
+      method: "POST",
+      body: {
+        raw_text: payload.raw_text,
+        fmt: payload.fmt ?? "auto",
+        criteria: payload.criteria,
+        run_label: payload.run_label,
+      },
+    },
+    { ...opts, projectId: payload.project_id, timeoutMs: opts.timeoutMs ?? 30_000 }
+  );
+
+  if (!res.ok || !res.data) {
+    return {
+      configured: true,
+      ok: false,
+      passed: false,
+      project_id: payload.project_id,
+      summary: res.error ?? "Field-test evaluation failed.",
+      event_count: 0,
+      metrics: {},
+      checks: [],
+      evidence_items: [],
+      status: res.status,
+      error: res.error,
+    };
+  }
+
+  const evalObj = res.data.evaluation ?? res.data;
+  const metrics = evalObj.metrics && typeof evalObj.metrics === "object" ? evalObj.metrics : {};
+  const rawCount =
+    typeof evalObj.event_count === "number"
+      ? evalObj.event_count
+      : typeof metrics.event_count === "number"
+        ? metrics.event_count
+        : typeof evalObj.parse_info?.parsed_count === "number"
+          ? evalObj.parse_info.parsed_count
+          : 0;
+  return {
+    configured: true,
+    ok: Boolean(res.data.ok ?? true),
+    passed: Boolean(evalObj.passed),
+    project_id: payload.project_id,
+    summary: typeof evalObj.summary === "string" ? evalObj.summary : evalObj.passed ? "Field test passed." : "Field test failed.",
+    event_count: Number(rawCount),
+    metrics,
+    checks: Array.isArray(evalObj.checks) ? evalObj.checks : [],
+    evidence_items: Array.isArray(evalObj.evidence_items) ? evalObj.evidence_items : [],
+    status: res.status,
+  };
+}
+
+/** Allowed upstream path prefixes for the authenticated Shipwright → Hardware Engine proxy. */
+const ALLOWED_PROXY_PREFIXES = ["/api/microbit/", "/api/integrations/shipwright/"] as const;
+
+/**
+ * Validates and normalizes an upstream Hardware Engine proxy path against the strict allowlist.
+ *
+ * Rejects path traversal (`..`), backslashes, control characters, or any path outside
+ * `/api/microbit/...` and `/api/integrations/shipwright/...`.
+ *
+ * @param segments - Catch-all route segments from `/api/integrations/twinscan/proxy/[...path]`.
+ * @returns Normalized leading-slash path, or `null` when disallowed.
+ */
+export function normalizeAllowedProxyPath(segments: string[]): string | null {
+  if (!segments.length) return null;
+  for (const raw of segments) {
+    if (!raw || raw === "." || raw === ".." || raw.includes("..") || raw.includes("\\") || raw.includes("/") || /[\u0000-\u001f]/.test(raw)) {
+      return null;
+    }
+  }
+  const normalized = `/${segments.join("/")}`;
+  if (!ALLOWED_PROXY_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    return null;
+  }
+  return normalized;
+}
+
+/** Response returned by `proxyTwinscanRequest` supporting both JSON and binary payloads (STL, 3MF, GLB, ZIP). */
+export interface TwinscanProxyResponse {
+  configured: boolean;
+  status: number;
+  body: Uint8Array;
+  contentType: string;
+  contentDisposition: string | null;
+  error?: string;
+}
+
+/**
+ * Proxies an authenticated HTTP request to an allowlisted Hardware Engine path,
+ * preserving binary payloads (`model/3mf`, `model/stl`, `model/gltf-binary`, `application/zip`),
+ * minting a short-lived tenant-scoped HS256 JWT, logging errors to `stderr`, and retrying
+ * transient network/5xx/429 failures up to 3 times.
+ *
+ * @param method - HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`).
+ * @param pathWithQuery - Validated upstream path plus optional query string.
+ * @param init - Optional request body bytes and content-type header.
+ * @param opts - Auth context (`workspaceId`, `projectId`, `actor`) and retry/timeout configuration.
+ * @returns Upstream status, raw body bytes, and pass-through content headers.
+ */
+export async function proxyTwinscanRequest(
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  pathWithQuery: string,
+  init: { body?: Uint8Array; contentType?: string | null; accept?: string | null } = {},
+  opts: TwinscanCallOptions = {}
+): Promise<TwinscanProxyResponse> {
+  const baseUrl = await resolveBaseUrl(opts);
+  if (!baseUrl) {
+    const errPayload = JSON.stringify({
+      configured: false,
+      ok: false,
+      error: "Hardware Engine (TwinScan) is not configured (set TWINSCAN_API_URL or PLANNER_URL).",
+    });
+    return {
+      configured: false,
+      status: 503,
+      body: new TextEncoder().encode(errPayload),
+      contentType: "application/json",
+      contentDisposition: null,
+      error: "Hardware Engine (TwinScan) is not configured.",
+    };
+  }
+
+  const fetchFn = opts.fetchFn ?? fetch;
+  const sleepFn = opts.sleepFn ?? defaultSleep;
+  const attempts = Math.max(1, Math.min(3, Math.floor(opts.maxRetries ?? DEFAULT_MAX_RETRIES)));
+  const timeoutMs = opts.timeoutMs ?? 45_000;
+  const url = `${baseUrl}${pathWithQuery}`;
+
+  const resolvedSecret = opts.secret !== undefined ? opts.secret : ((await ensureTwinscanSecret()) ?? undefined);
+  const token = mintShipwrightJwt({
+    workspaceId: opts.workspaceId ?? "default",
+    projectId: opts.projectId ?? "",
+    actor: opts.actor ?? "shipwright_web",
+    secret: resolvedSecret,
+  });
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (init.contentType) headers["Content-Type"] = init.contentType;
+  if (init.accept) headers.Accept = init.accept;
+
+  let lastStatus = 502;
+  let lastError = "Hardware Engine proxy request failed.";
+
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const response = await fetchFn(url, {
+        method,
+        headers,
+        body: method === "GET" ? undefined : (init.body ? Buffer.from(init.body) : undefined),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      lastStatus = response.status;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+      const contentDisposition = response.headers.get("content-disposition");
+
+      const retryable = response.status >= 500 || response.status === 429;
+      if (!retryable || attempt === attempts) {
+        if (!response.ok) {
+          console.error(`[twinscan.proxy] ${method} ${pathWithQuery} attempt ${attempt}/${attempts} returned HTTP ${response.status}`);
+        }
+        return {
+          configured: true,
+          status: response.status,
+          body: bytes,
+          contentType,
+          contentDisposition,
+        };
+      }
+
+      lastError = `Hardware Engine HTTP ${response.status}`;
+      console.error(`[twinscan.proxy] ${method} ${pathWithQuery} attempt ${attempt}/${attempts} failed: ${lastError}`);
+    } catch (err) {
+      lastStatus = 502;
+      lastError = err instanceof Error ? err.message : String(err);
+      console.error(`[twinscan.proxy] ${method} ${pathWithQuery} attempt ${attempt}/${attempts} exception: ${lastError}`);
+    }
+
+    if (attempt < attempts) {
+      await sleepFn(250 * 2 ** (attempt - 1));
+    }
+  }
+
+  return {
+    configured: true,
+    status: lastStatus,
+    body: new TextEncoder().encode(JSON.stringify({ ok: false, error: lastError })),
+    contentType: "application/json",
+    contentDisposition: null,
+    error: lastError,
   };
 }

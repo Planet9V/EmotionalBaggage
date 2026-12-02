@@ -4,7 +4,7 @@
 import { q } from "@/lib/db";
 
 /** Outside services that can hold credentials. */
-export const PROVIDERS = ["ollama", "lmstudio", "openrouter", "perplexity", "amazon-sp", "x", "instagram", "stripe", "smtp", "kokoro"] as const;
+export const PROVIDERS = ["ollama", "lmstudio", "openrouter", "perplexity", "amazon-sp", "x", "instagram", "stripe", "smtp", "kokoro", "twinscan"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 /**
@@ -20,6 +20,7 @@ export const ENV_FALLBACK: Record<string, string> = {
   "x.accessToken": "X_ACCESS_TOKEN",
   "instagram.accessToken": "INSTAGRAM_ACCESS_TOKEN",
   "instagram.accountId": "INSTAGRAM_ACCOUNT_ID",
+  "twinscan.sharedSecret": "SHIPWRIGHT_SHARED_SECRET",
 };
 
 /** A saved credential, or the matching environment variable, or null. Never returned to the browser. */

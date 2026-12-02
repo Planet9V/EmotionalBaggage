@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { route } from "@/lib/api/route";
 import { audit, logEvent, q } from "@/lib/db";
-import { getTwinscanConfig, verifyTwinscanWebhookSignature } from "@/lib/twinscan/client";
+import { ensureTwinscanSecret, verifyTwinscanWebhookSignature } from "@/lib/twinscan/client";
 
 const SAFE_EVENT_RE = /[^a-zA-Z0-9._-]/g;
 
@@ -18,18 +18,18 @@ function sanitizeEventName(raw: string): string {
  * then records the event in Shipwright's `events` / `audit_log` tables.
  */
 export const POST = route.open(async (req: Request) => {
-  const cfg = getTwinscanConfig();
-  if (!cfg.hasSecret) {
-    console.error("[twinscan.webhook] Rejected webhook: SHIPWRIGHT_SHARED_SECRET is not configured.");
+  const secret = await ensureTwinscanSecret();
+  if (!secret) {
+    console.error("[twinscan.webhook] Rejected webhook: TwinScan shared secret is not configured.");
     return NextResponse.json(
-      { configured: false, ok: false, error: "SHIPWRIGHT_SHARED_SECRET is not configured." },
+      { configured: false, ok: false, error: "TwinScan shared secret is not configured." },
       { status: 503 }
     );
   }
 
   const rawBody = await req.text();
   const signature = req.headers.get("x-shipwright-signature");
-  if (!verifyTwinscanWebhookSignature(rawBody, signature)) {
+  if (!verifyTwinscanWebhookSignature(rawBody, signature, secret)) {
     console.error("[twinscan.webhook] Rejected webhook with missing or invalid X-Shipwright-Signature.");
     return NextResponse.json({ ok: false, error: "Invalid webhook signature." }, { status: 401 });
   }

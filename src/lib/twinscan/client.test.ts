@@ -2,12 +2,17 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   computeTwinscanWebhookSignature,
+  ensureTwinscanSecret,
   getTwinscanConfig,
   getTwinscanEnvelope,
   getTwinscanHealth,
   HARDWARE_ENVELOPE_SCHEMA_VERSION,
   mintShipwrightJwt,
+  normalizeAllowedProxyPath,
+  proxyTwinscanRequest,
+  resolveTwinscanUrl,
   runTwinscanJob,
+  submitTwinscanFieldTest,
   syncTwinscanEnvelope,
   verifyTwinscanClaims,
   verifyTwinscanWebhookSignature,
@@ -92,6 +97,8 @@ const SAMPLE_ENVELOPE: HardwareEnvelopeV2 = {
 
 const ORIG_ENV = {
   TWINSCAN_API_URL: process.env.TWINSCAN_API_URL,
+  PLANNER_URL: process.env.PLANNER_URL,
+  DATABASE_URL: process.env.DATABASE_URL,
   SHIPWRIGHT_SHARED_SECRET: process.env.SHIPWRIGHT_SHARED_SECRET,
   NEXT_PUBLIC_TWINSCAN_STUDIO_URL: process.env.NEXT_PUBLIC_TWINSCAN_STUDIO_URL,
 };
@@ -104,6 +111,8 @@ function decodeB64UrlJson<T>(segment: string): T {
 
 beforeEach(() => {
   delete process.env.TWINSCAN_API_URL;
+  delete process.env.PLANNER_URL;
+  delete process.env.DATABASE_URL;
   delete process.env.SHIPWRIGHT_SHARED_SECRET;
   delete process.env.NEXT_PUBLIC_TWINSCAN_STUDIO_URL;
   dbMocks.q.mockReset();
@@ -430,5 +439,182 @@ describe("POST /api/integrations/twinscan/webhook", () => {
       expect.objectContaining({ job_type: "erc", ok: true })
     );
     expect(dbMocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("authenticates webhook using Postgres credentials when SHIPWRIGHT_SHARED_SECRET env is unset", async () => {
+    const pgSecret = "a".repeat(64);
+    process.env.DATABASE_URL = "postgresql://c2r:c2r@db:5432/c2r";
+    // First q(): getCredential('twinscan', 'sharedSecret')
+    dbMocks.q.mockResolvedValueOnce([{ value: pgSecret }]);
+    // Second q(): SELECT id FROM projects WHERE id = $1
+    dbMocks.q.mockResolvedValueOnce([]);
+    dbMocks.audit.mockResolvedValueOnce([]);
+
+    const { POST } = await import("@/app/api/integrations/twinscan/webhook/route");
+    const body = JSON.stringify({
+      event: "shipwright.job.cad.completed",
+      data: { ok: true, job_type: "cad", project_id: "mb_pg_test" },
+    });
+    const sig = computeTwinscanWebhookSignature(body, pgSecret);
+    const req = new Request("http://test.local/api/integrations/twinscan/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-shipwright-event": "shipwright.job.cad.completed",
+        "x-shipwright-signature": sig,
+      },
+      body,
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(dbMocks.audit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Postgres-only secrets, PLANNER_URL fallback, and multi-tenant proxy", () => {
+  it("falls back cleanly from TWINSCAN_API_URL to PLANNER_URL and Postgres planner.url", async () => {
+    process.env.PLANNER_URL = "http://planner:8000/";
+    expect(getTwinscanConfig()).toMatchObject({
+      configured: true,
+      apiUrl: "http://planner:8000",
+    });
+    expect(await resolveTwinscanUrl()).toBe("http://planner:8000");
+
+    delete process.env.PLANNER_URL;
+    process.env.DATABASE_URL = "postgresql://c2r:c2r@db:5432/c2r";
+    dbMocks.q.mockResolvedValueOnce([{ value: "http://hardware-engine:8000/" }]);
+    expect(await resolveTwinscanUrl()).toBe("http://hardware-engine:8000");
+  });
+
+  it("reads twinscan.sharedSecret from Postgres and auto-generates a 256-bit hex secret when unset", async () => {
+    process.env.DATABASE_URL = "postgresql://c2r:c2r@db:5432/c2r";
+    dbMocks.q.mockResolvedValueOnce([{ value: "pg_existing_secret_value" }]);
+    expect(await ensureTwinscanSecret()).toBe("pg_existing_secret_value");
+
+    // Unset in Postgres -> auto-generates 64-char hex, inserts with ON CONFLICT DO NOTHING, re-reads
+    dbMocks.q
+      .mockResolvedValueOnce([]) // getCredential -> empty
+      .mockResolvedValueOnce([]) // resolveTwinscanUrl -> planner.url setting empty
+      .mockResolvedValueOnce([]) // INSERT ... ON CONFLICT DO NOTHING
+      .mockResolvedValueOnce([]); // re-select empty in mock -> falls back to generated
+
+    const generated = await ensureTwinscanSecret();
+    expect(generated).toMatch(/^[0-9a-f]{64}$/);
+    expect(dbMocks.q).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO credentials"),
+      ["twinscan", "sharedSecret", generated, null]
+    );
+  });
+
+  it("enforces strict path allowlist on proxy segments", () => {
+    expect(normalizeAllowedProxyPath(["api", "microbit", "projects"])).toBe("/api/microbit/projects");
+    expect(normalizeAllowedProxyPath(["api", "microbit", "projects", "mb_1", "cad", "export", "3mf"])).toBe(
+      "/api/microbit/projects/mb_1/cad/export/3mf"
+    );
+    expect(normalizeAllowedProxyPath(["api", "integrations", "shipwright", "health"])).toBe(
+      "/api/integrations/shipwright/health"
+    );
+
+    expect(normalizeAllowedProxyPath([])).toBeNull();
+    expect(normalizeAllowedProxyPath(["api", "admin", "credentials"])).toBeNull();
+    expect(normalizeAllowedProxyPath(["api", "microbit", "..", "admin"])).toBeNull();
+    expect(normalizeAllowedProxyPath(["api", "microbit", "a\\b"])).toBeNull();
+    expect(normalizeAllowedProxyPath(["health"])).toBeNull();
+  });
+
+  it("proxies binary .3MF responses with tenant workspace_id JWT and retries transient 503", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const binary3mf = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    const fetchSpy = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("busy", { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response(binary3mf, {
+          status: 200,
+          headers: {
+            "content-type": "model/3mf",
+            "content-disposition": 'attachment; filename="mb_1-snapmaker-u1.3mf"',
+          },
+        })
+      );
+
+    const res = await proxyTwinscanRequest(
+      "POST",
+      "/api/microbit/projects/mb_1/cad/export/3mf",
+      { body: new TextEncoder().encode('{"printer_id":"snapmaker_u1"}'), contentType: "application/json" },
+      {
+        apiUrl: "http://planner:8000",
+        secret: "tenant_secret_abc",
+        workspaceId: "org_tenant_42",
+        projectId: "mb_1",
+        actor: "alice@example.com",
+        fetchFn: fetchSpy,
+        sleepFn: async () => undefined,
+      }
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.contentType).toBe("model/3mf");
+    expect(res.contentDisposition).toContain("mb_1-snapmaker-u1.3mf");
+    expect(Array.from(res.body)).toEqual([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    const authHeader = ((fetchSpy.mock.calls[0]?.[1]?.headers as Record<string, string>)?.Authorization ?? "").replace(
+      /^Bearer /,
+      ""
+    );
+    const payload = decodeB64UrlJson<{ workspace_id: string; project_id: string; actor: string }>(
+      authHeader.split(".")[1]!
+    );
+    expect(payload.workspace_id).toBe("org_tenant_42");
+    expect(payload.project_id).toBe("mb_1");
+    expect(payload.actor).toBe("alice@example.com");
+  });
+
+  it("submits field-test telemetry and normalizes pass/fail evidence", async () => {
+    const fetchSpy = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          passed: true,
+          summary: "PASS: 3 event(s), 1 RSSI crossing(s)",
+          metrics: { event_count: 3, rssi_trigger_crossings: 1, battery_min_v: 3.82 },
+          checks: [
+            { id: "telemetry_events", name: "Telemetry Event Capture", passed: true, actual: 3, expected: ">= 1" },
+          ],
+          evidence_items: [
+            {
+              check_id: "telemetry_events",
+              title: "Telemetry Event Capture",
+              status: "pass",
+              metric: 3,
+              detail: "Captured 3 events",
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+
+    const res = await submitTwinscanFieldTest(
+      {
+        project_id: "mb_iot_1",
+        raw_text: '{"ts_ms":1000,"rssi_dbm":-64,"vbat_v":3.82}',
+        fmt: "jsonl",
+      },
+      {
+        apiUrl: "http://planner:8000",
+        secret: "field_secret",
+        workspaceId: "org_tenant_99",
+        actor: "bob@example.com",
+        fetchFn: fetchSpy,
+      }
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.passed).toBe(true);
+    expect(res.event_count).toBe(3);
+    expect(res.evidence_items).toHaveLength(1);
   });
 });

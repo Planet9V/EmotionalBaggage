@@ -96,6 +96,11 @@ export async function currentOrigin(provider: Provider): Promise<string | null> 
     const m = await getSetting<{ host?: string; port?: number } | null>(SETTING.mail, null);
     return smtpOrigin(m?.host, m?.port);
   }
+  if (provider === "twinscan") {
+    const saved = await getSetting<string | null>(SETTING.plannerUrl, null);
+    const url = process.env.TWINSCAN_API_URL?.trim() || (typeof saved === "string" && saved.trim() ? saved.trim() : null) || process.env.PLANNER_URL?.trim() || null;
+    return originOf(url);
+  }
   return builtInOrigin(provider);
 }
 

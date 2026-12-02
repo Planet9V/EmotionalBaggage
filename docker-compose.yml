@@ -54,13 +54,23 @@ services:
     restart: unless-stopped
 
   planner:
-    build: ./planner
+    # Unified Hardware Engine (TwinScan + NetworkX Planner) or standalone ./planner in CI.
+    # For unified 3-service local Docker:
+    #   TWINSCAN_ENGINE_CONTEXT=../robot_lidar TWINSCAN_ENGINE_DOCKERFILE=Dockerfile.backend docker compose up -d --build --wait
+    build:
+      context: ${TWINSCAN_ENGINE_CONTEXT:-./planner}
+      dockerfile: ${TWINSCAN_ENGINE_DOCKERFILE:-Dockerfile}
+    environment:
+      DATABASE_URL: postgresql://c2r:${PGPASSWORD:-c2r}@db:5432/c2r
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
       interval: 5s
       timeout: 5s
       retries: 24
-      start_period: 5s
+      start_period: 10s
     restart: unless-stopped
 
   # Plan 6.5: OrcaSlicer behind a small HTTP wrapper, for the print flow. Off by default (the image is large and downloads

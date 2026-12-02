@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Download, ExternalLink, Layers, RefreshCw } from "lucide-react";
+import { Box, Download, Layers, Radio, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/input";
@@ -21,12 +21,16 @@ import {
   summarizeTwinscanEnvelope,
   writeLinkedTwinscanProjectId,
 } from "@/lib/twinscan/economics";
+import { NativeHardwareWorkbench } from "./NativeHardwareWorkbench";
+import { DeviceLinkFieldTestPanel } from "./DeviceLinkFieldTestPanel";
 
-type LensMode = "showcase" | "paired_duo";
+type WorkbenchTab = "workbench" | "field-tests";
 
 interface TwinscanWorkbenchPanelProps {
   /** Current Shipwright concept ID. */
   projectId: string;
+  /** Optional initial tab when opened (defaults to `"workbench"`). */
+  defaultTab?: WorkbenchTab;
 }
 
 function decodeBase64ToBytes(b64: string): Uint8Array {
@@ -39,16 +43,17 @@ function decodeBase64ToBytes(b64: string): Uint8Array {
 }
 
 /**
- * Collapsible TwinScan Dual-Lens Workbench bar for Shipwright's Stage 3 3D Model view.
+ * Native authenticated Hardware Engine (TwinScan) Workbench & Multi-Device Field-Test bar
+ * for Shipwright Stage 3 (3D Model) and Stage 4 (Prototype Builds).
  *
- * Supports embedding TwinScan Studio (`showcase` / `paired_duo` lens), checking and pushing
- * `hardware.envelope/v2` sync state, and triggering one-click Snapmaker U1 4-Toolhead `.3MF`
- * generation. Degrades cleanly without errors when `TWINSCAN_API_URL` is unset.
+ * Eliminates the external `twinscan-web` iframe: all 3D previews, part library lookups,
+ * design imports, Snapmaker U1 `.3MF` / STL / Gerber / PlatformIO downloads, WebSerial
+ * captures, and field-test launch gates run natively inside Shipwright's authenticated shell.
  */
-export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProps) {
+export function TwinscanWorkbenchPanel({ projectId, defaultTab = "workbench" }: TwinscanWorkbenchPanelProps) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [lens, setLens] = useState<LensMode>("showcase");
+  const [tab, setTab] = useState<WorkbenchTab>(defaultTab);
   const [linkedId, setLinkedId] = useState<string>(() => readLinkedTwinscanProjectId(projectId));
   const [draftId, setDraftId] = useState<string>(() => readLinkedTwinscanProjectId(projectId));
   const [syncBusy, setSyncBusy] = useState(false);
@@ -57,6 +62,7 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
   const [jobBusy, setJobBusy] = useState(false);
   const [jobNotice, setJobNotice] = useState("");
   const [jobError, setJobError] = useState("");
+  const [incomingTelemetry, setIncomingTelemetry] = useState("");
 
   const health = useQuery({
     queryKey: ["twinscan-health"],
@@ -67,7 +73,6 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
 
   const configured = Boolean(health.data?.configured);
   const online = Boolean(health.data?.configured && health.data?.ok);
-  const studioUrl = health.data?.studioUrl ?? (process.env.NEXT_PUBLIC_TWINSCAN_STUDIO_URL?.trim() || null);
 
   const envelopeQuery = useQuery({
     queryKey: ["twinscan-envelope", linkedId],
@@ -83,10 +88,11 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
   const envelope = envelopeQuery.data?.envelope ?? null;
   const summary = envelope ? summarizeTwinscanEnvelope(envelope) : null;
 
-  const applyProjectLink = () => {
-    const next = draftId.trim();
+  const selectProject = (nextId: string) => {
+    const next = nextId.trim();
     if (!next) return;
     setLinkedId(next);
+    setDraftId(next);
     writeLinkedTwinscanProjectId(projectId, next);
     setSyncNotice("");
     setSyncError("");
@@ -176,16 +182,12 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
   const statusLabel = !configured
     ? "Not configured"
     : !online
-      ? "Bridge offline"
+      ? "Engine offline"
       : summary
         ? `Envelope v2 · rev #${summary.revisionSeq}`
         : envelopeQuery.isLoading
           ? "Checking envelope…"
           : "Project unlinked";
-
-  const iframeUrl = studioUrl
-    ? `${studioUrl.replace(/\/+$/, "")}/microbit?embed=shipwright&lens=${lens}${linkedId ? `&project=${encodeURIComponent(linkedId)}` : ""}`
-    : null;
 
   return (
     <Card variant="flat" className="p-4">
@@ -197,7 +199,7 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold tracking-tight text-primary">
-                TwinScan Dual-Lens Workbench
+                Native 3D Hardware Workbench &amp; Field-Test Studio
               </h2>
               <StatusBadge tone={statusTone}>{statusLabel}</StatusBadge>
               {summary && (
@@ -209,8 +211,8 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
             </div>
             <p className="text-xs text-secondary">
               {configured
-                ? "Live hardware.envelope/v2 bridge, Dual-Lens CAD preview, and Snapmaker U1 4-toolhead .3MF export."
-                : "Set TWINSCAN_API_URL (and optional NEXT_PUBLIC_TWINSCAN_STUDIO_URL) to enable live TwinScan Studio sync."}
+                ? "Native authenticated Three.js CAD, Snapmaker U1 multi-body .3MF, PlatformIO firmware, WebSerial monitor, and multi-device field tests."
+                : "Configure TWINSCAN_API_URL or PLANNER_URL (or save the Planner address in Admin) to enable the native Hardware Engine."}
             </p>
           </div>
         </div>
@@ -234,7 +236,7 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
                 disabled={jobBusy || !online || !linkedId}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden />
-                {jobBusy ? "Building .3MF…" : "Snapmaker U1 4-Toolhead .3MF"}
+                {jobBusy ? "Building .3MF…" : "Snapmaker U1 .3MF"}
               </Button>
             </>
           )}
@@ -245,7 +247,7 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
             onClick={() => setOpen((v) => !v)}
           >
             <Box className="h-3.5 w-3.5" aria-hidden />
-            {open ? "Hide workbench" : "Open workbench"}
+            {open ? "Hide workbench" : "Open native workbench"}
           </Button>
         </div>
       </div>
@@ -269,56 +271,51 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
             <div className="flex flex-wrap items-end gap-2">
               <label className="block">
                 <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.18em] text-muted">
-                  TwinScan project ID
+                  Linked engine project ID
                 </span>
                 <Input
                   value={draftId}
                   onChange={(e) => setDraftId(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") applyProjectLink();
+                    if (e.key === "Enter") selectProject(draftId);
                   }}
-                  placeholder="mb_6aba1e9c"
+                  placeholder="mb_c54f4053"
                   className="h-8 w-44 font-mono text-xs"
-                  aria-label="TwinScan project ID"
+                  aria-label="Linked engine project ID"
                 />
               </label>
-              <Button size="sm" variant="outline" className="h-8" onClick={applyProjectLink}>
+              <Button size="sm" variant="outline" className="h-8" onClick={() => selectProject(draftId)}>
                 Link
               </Button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                className="inline-flex rounded-md border border-hairline bg-subtle p-0.5"
-                role="group"
-                aria-label="TwinScan lens mode"
+            <div
+              className="inline-flex rounded-md border border-hairline bg-subtle p-0.5"
+              role="tablist"
+              aria-label="Native Hardware Workbench views"
+            >
+              <Button
+                size="sm"
+                role="tab"
+                aria-selected={tab === "workbench"}
+                variant={tab === "workbench" ? "subtle" : "ghost"}
+                className="h-7 text-xs"
+                onClick={() => setTab("workbench")}
               >
-                <Button
-                  size="sm"
-                  variant={lens === "showcase" ? "subtle" : "ghost"}
-                  className="h-7 text-xs"
-                  aria-pressed={lens === "showcase"}
-                  onClick={() => setLens("showcase")}
-                >
-                  Showcase lens
-                </Button>
-                <Button
-                  size="sm"
-                  variant={lens === "paired_duo" ? "subtle" : "ghost"}
-                  className="h-7 text-xs"
-                  aria-pressed={lens === "paired_duo"}
-                  onClick={() => setLens("paired_duo")}
-                >
-                  Paired Duo lens
-                </Button>
-              </div>
-              {iframeUrl && (
-                <Button asChild size="sm" variant="ghost" className="h-8 text-xs">
-                  <a href={iframeUrl} target="_blank" rel="noreferrer">
-                    Open in tab <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                  </a>
-                </Button>
-              )}
+                <Box className="h-3.5 w-3.5" aria-hidden />
+                3D Workbench
+              </Button>
+              <Button
+                size="sm"
+                role="tab"
+                aria-selected={tab === "field-tests"}
+                variant={tab === "field-tests" ? "subtle" : "ghost"}
+                className="h-7 text-xs"
+                onClick={() => setTab("field-tests")}
+              >
+                <Radio className="h-3.5 w-3.5" aria-hidden />
+                Device Link &amp; Field Tests
+              </Button>
             </div>
           </div>
 
@@ -350,7 +347,7 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
                 </p>
               </div>
               <div className="rounded-lg border border-hairline bg-subtle p-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">ERC & Fit</p>
+                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">ERC &amp; Fit</p>
                 <p className="mt-1 text-sm font-medium text-primary">
                   {summary.allErcOk ? "ERC pass" : "ERC conflict"}
                 </p>
@@ -361,24 +358,34 @@ export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProp
             </div>
           )}
 
-          {iframeUrl ? (
-            <div className="overflow-hidden rounded-xl border border-hairline bg-subtle">
-              <iframe
-                title="TwinScan Dual-Lens Workbench"
-                src={iframeUrl}
-                className="h-[620px] w-full border-0 bg-surface"
-                allow="fullscreen"
-              />
-            </div>
-          ) : (
+          {!configured ? (
             <div className="rounded-xl border border-dashed border-hairline bg-subtle px-5 py-8 text-center">
-              <p className="text-sm font-medium text-primary">TwinScan Studio iframe URL not configured</p>
+              <p className="text-sm font-medium text-primary">Hardware Engine address not configured</p>
               <p className="mt-1 text-xs text-secondary">
-                Set <span className="font-mono text-primary">NEXT_PUBLIC_TWINSCAN_STUDIO_URL</span> (for example{" "}
-                <span className="font-mono text-primary">http://localhost:3000</span>) to embed the Dual-Lens CAD
-                workbench here.
+                Set <span className="font-mono text-primary">TWINSCAN_API_URL</span> or{" "}
+                <span className="font-mono text-primary">PLANNER_URL</span> (for example{" "}
+                <span className="font-mono text-primary">http://planner:8000</span>) to activate the native 3D
+                workbench and field-test studio.
               </p>
             </div>
+          ) : tab === "workbench" ? (
+            <NativeHardwareWorkbench
+              linkedProjectId={linkedId}
+              onSelectProjectId={selectProject}
+              envelope={envelope}
+              onSendTelemetryToFieldTest={(captured) => {
+                setIncomingTelemetry(captured);
+                setTab("field-tests");
+              }}
+            />
+          ) : (
+            <DeviceLinkFieldTestPanel
+              key={`ft-${linkedId}-${incomingTelemetry.length}`}
+              shipwrightProjectId={projectId}
+              twinscanProjectId={linkedId}
+              envelope={envelope}
+              incomingTelemetry={incomingTelemetry}
+            />
           )}
         </div>
       )}

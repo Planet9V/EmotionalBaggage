@@ -143,6 +143,13 @@ export const MODELS: PrinterModel[] = [
 
   // ---- Klipper makers. The Elegoo and Creality entries are experimental: their makers publish no Moonraker documentation.
   {
+    id: "snapmaker-u1", maker: "Snapmaker", model: "U1 (4 Toolheads)", kind: "fdm", family: "moonraker", adapter: "moonraker", experimental: false, confirmed: "model",
+    source: "https://www.snapmaker.com/en-US/snapmaker-u1",
+    volume: { value: { x: 270, y: 270, z: 270 }, source: "https://www.snapmaker.com/en-US/snapmaker-u1" },
+    note: { value: "Snapmaker U1 runs Klipper / Moonraker with a 270x270x270 mm build volume and 4 independent toolheads (T0-T3), matching multi-body .3MF exports from the Hardware Engine.", source: "https://www.snapmaker.com/en-US/snapmaker-u1" },
+    atPrinter: { value: ["Connect the Snapmaker U1 to your local network and read its IP address on the touchscreen.", "Enter the Moonraker address (port 7125 by default). Add an API key only if Moonraker authorization is enabled."], source: "https://moonraker.readthedocs.io/en/latest/external_api/authorization/" },
+  },
+  {
     id: "sovol-sv08", maker: "Sovol", model: "SV08", kind: "fdm", family: "moonraker", adapter: "moonraker", experimental: false, confirmed: "model",
     source: "https://wiki.sovol3d.com/en/SV08",
     atPrinter: { value: ["The printer runs Mainsail and Moonraker (Sovol's firmware log names both). Find its IP address on the printer screen or your router.", "Enter the address; the port is 7125 unless changed. Add an API key only if Moonraker's authorization is on."], source: "https://wiki.sovol3d.com/en/SV08" },

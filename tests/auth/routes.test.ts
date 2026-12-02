@@ -62,6 +62,10 @@ describe("every API route requires a session", () => {
   it("finds the route files on disk", () => {
     expect(ROUTES.length).toBeGreaterThanOrEqual(16);
     for (const open of OPEN) expect(ROUTES.map((r) => r.path)).toContain(open);
+    expect(ROUTES.map((r) => r.path)).toContain("/api/integrations/twinscan/proxy/[...path]");
+    expect(ROUTES.map((r) => r.path)).toContain("/api/integrations/twinscan/field-tests");
+    expect(OPEN.has("/api/integrations/twinscan/proxy/[...path]")).toBe(false);
+    expect(OPEN.has("/api/integrations/twinscan/field-tests")).toBe(false);
   });
 
   it.each(ROUTES.filter((r) => !OPEN.has(r.path)).map((r) => [r.path, r.file]))(

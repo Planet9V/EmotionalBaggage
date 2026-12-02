@@ -18,6 +18,7 @@ import { BuildPanel } from "./BuildPanel";
 import { CriteriaChecklist } from "./CriteriaChecklist";
 import { Card } from "@/components/ui/Card";
 import { EmptyState, LoadingShape } from "@/components/ui/states";
+import { TwinscanWorkbenchPanel } from "@/components/twinscan/TwinscanWorkbenchPanel";
 
 const day = (v: unknown) => (typeof v === "string" && v ? v : "");
 
@@ -102,7 +103,8 @@ export function BuildsView({ project, section, store }: ViewProps) {
 
   if (!builds.length) {
     return (
-      <>
+      <div className="space-y-4">
+        <TwinscanWorkbenchPanel projectId={project.id} defaultTab="field-tests" />
         <EmptyState
           icon={Hammer}
           title="No builds yet"
@@ -115,12 +117,13 @@ export function BuildsView({ project, section, store }: ViewProps) {
           A build is the evidence that the prototype works: the Prototype gate needs one marked passed. Name it (works-like, looks-like, EVT, DVT, PVT or your own), say what it has to show, and link its tests.
         </EmptyState>
         {dialogs}
-      </>
+      </div>
     );
   }
 
   return (
     <div className="space-y-4">
+      <TwinscanWorkbenchPanel projectId={project.id} defaultTab="field-tests" />
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-secondary">A build can be marked passed once every exit criterion is met and every linked test has passed.</p>
         <Button id="add-build" onClick={() => setAdding(true)}>

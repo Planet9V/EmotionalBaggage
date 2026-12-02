@@ -98,6 +98,11 @@ const DEFS: Record<Provider, Omit<ProviderDef, "id">> = {
     purpose: "Voice: narration from a Kokoro server you run (its OpenAI-compatible speech interface). A key only if it sits behind a proxy that asks for one. The address is set in Admin, Voice.",
     fields: [key(false)],
   },
+  twinscan: {
+    label: "Hardware Engine (TwinScan)",
+    purpose: "3D CAD, multi-body Snapmaker U1 .3MF, PCB/Gerber, PlatformIO firmware, and field-test bridge. Auto-generated in PostgreSQL when unset.",
+    fields: [{ name: "sharedSecret", label: "Internal JWT & webhook secret", secret: true, required: true, noLast4: true }],
+  },
 };
 
 /** Every provider, in the order of PROVIDERS. */

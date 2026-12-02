@@ -76,11 +76,13 @@ export const PRINTER_FAMILIES: PrinterFamily[] = [
     label: "Klipper (Moonraker)",
     status: "supported",
     experimental: false,
+    notice:
+      "Snapmaker U1 preset: Klipper / Moonraker · 270×270×270 mm · 4 Toolheads (T0 chassis, T1 accent inlay, T2 TPU gasket, T3 support/inserts). Also supports Sovol SV08, QIDI Plus4, and Voron.",
     fields: [
       address("For example http://192.168.1.41:7125"),
       { name: "apiKey", label: "API key", secret: true, required: false, kind: "text", hint: "Only if Moonraker is set to require one." },
     ],
-    atPrinter: "Moonraker reachable from this machine. If its authorization is on, this machine's address must be trusted or an API key given.",
+    atPrinter: "Moonraker reachable from this machine (port 7125 by default, including Snapmaker U1 Klipper / Moonraker 4-toolhead setups). If its authorization is on, this machine's address must be trusted or an API key given.",
     source: "https://moonraker.readthedocs.io/en/latest/external_api/authorization/",
   },
   {

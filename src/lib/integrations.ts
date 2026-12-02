@@ -5,7 +5,7 @@ import { q } from "@/lib/db";
 import { credentialSource, embeddingModel, reasoningModel, type ModelChoice, type Provider } from "@/lib/settings";
 import { printerFamily } from "@/lib/admin/printerFamilies";
 import { channelName } from "@/lib/channels/registry";
-import { getTwinscanConfig } from "@/lib/twinscan/client";
+import { resolveTwinscanUrl } from "@/lib/twinscan/client";
 
 type Source = "admin" | "environment" | "mixed" | null;
 
@@ -60,7 +60,7 @@ async function printer(): Promise<{ configured: boolean; source: Source; note: s
 }
 
 export async function listIntegrations(): Promise<Integration[]> {
-  const [reasoning, embedding, perplexity, amazon, x, instagram, printers] = await Promise.all([
+  const [reasoning, embedding, perplexity, amazon, x, instagram, printers, twinscanSecretSource, twinscanApiUrl] = await Promise.all([
     reasoningModel().then(model),
     embeddingModel().then(model),
     credentials("perplexity", ["apiKey"]),
@@ -68,6 +68,8 @@ export async function listIntegrations(): Promise<Integration[]> {
     credentials("x", ["accessToken"]),
     credentials("instagram", ["accessToken", "accountId"]),
     printer(),
+    credentialSource("twinscan", "sharedSecret"),
+    resolveTwinscanUrl(),
   ]);
   return [
     {
@@ -158,21 +160,24 @@ export async function listIntegrations(): Promise<Integration[]> {
       source: instagram.source,
       admin: "credentials",
     },
-    (() => {
-      const twinscan = getTwinscanConfig();
-      return {
-        key: "twinscan",
-        name: "TwinScan Studio",
-        purpose: "Design → 3D model & Production → Unit economics: hardware.envelope/v2 sync, Dual-Lens workbench, Snapmaker U1 4-toolhead .3MF jobs, and claim verification.",
-        env: ["TWINSCAN_API_URL", "SHIPWRIGHT_SHARED_SECRET", "NEXT_PUBLIC_TWINSCAN_STUDIO_URL"],
-        configured: twinscan.configured,
-        built: "yes" as const,
-        note: twinscan.configured
-          ? `Connected to ${twinscan.apiUrl} (${twinscan.hasSecret ? "HS256 JWT + HMAC webhooks enabled" : "dev mode without shared secret"}).`
-          : "Not configured. Set TWINSCAN_API_URL (and SHIPWRIGHT_SHARED_SECRET for signed requests/webhooks) to link TwinScan Studio.",
-        source: twinscan.configured ? ("environment" as const) : null,
-        admin: null,
-      };
-    })(),
+    {
+      key: "twinscan",
+      name: "Hardware Engine (TwinScan)",
+      purpose: "Design → 3D model, Prototype → Field testing & Production → Unit economics: native 3D hardware workbench, Snapmaker U1 4-toolhead .3MF jobs, firmware, and claim verification.",
+      env: ["TWINSCAN_API_URL", "PLANNER_URL", "SHIPWRIGHT_SHARED_SECRET"],
+      configured: twinscanApiUrl !== null,
+      built: "yes",
+      note: twinscanApiUrl
+        ? `Connected to ${twinscanApiUrl} (${
+            twinscanSecretSource === "admin"
+              ? "HS256 JWT + HMAC webhooks backed by PostgreSQL credentials"
+              : twinscanSecretSource === "environment"
+                ? "HS256 JWT + HMAC webhooks backed by environment secret"
+                : "auto-provisions 256-bit HS256 secret in PostgreSQL on first request"
+          }).`
+        : "Not configured. Set TWINSCAN_API_URL or PLANNER_URL (or save the Planner address in Admin) to link the Hardware Engine.",
+      source: twinscanSecretSource === "admin" ? "admin" : twinscanApiUrl ? "environment" : null,
+      admin: "credentials",
+    },
   ];
 }

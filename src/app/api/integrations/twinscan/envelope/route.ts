@@ -7,6 +7,7 @@ import {
   HARDWARE_ENVELOPE_SCHEMA_VERSION,
   syncTwinscanEnvelope,
 } from "@/lib/twinscan/client";
+import { resolveSessionWorkspaceId } from "@/lib/twinscan/workspace";
 
 const envelopeSyncBody = z.object({
   envelope: z
@@ -38,9 +39,11 @@ export const GET = route(async (req: Request) => {
   const includeSiblingsParam = (url.searchParams.get("includeSiblings") ?? "true").trim().toLowerCase();
   const includeSiblings = includeSiblingsParam !== "false" && includeSiblingsParam !== "0";
 
+  const workspaceId = await resolveSessionWorkspaceId(session);
   const result = await getTwinscanEnvelope(projectId, {
     includeSiblings,
     actor: session.username,
+    workspaceId,
     projectId,
   });
 
@@ -63,10 +66,12 @@ export const POST = route(async (req: Request) => {
   const session = sessionOf(req);
   const b = await readBody(req, envelopeSyncBody);
 
+  const workspaceId = await resolveSessionWorkspaceId(session);
   const result = await syncTwinscanEnvelope(b.envelope, {
     force: b.force,
     projectId: b.projectId ?? b.envelope.family_id ?? "",
     actor: session.username,
+    workspaceId,
   });
 
   if (!result.configured) {

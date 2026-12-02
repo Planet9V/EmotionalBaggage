@@ -35,7 +35,7 @@ export const GUARD_LISTS = {
     tests: ["model", "embedding", "perplexity", "printer", "planner", "amazon-sp", "x", "instagram", "slicer", "database"],
   },
   platformAdmin: {
-    providers: ["stripe", "smtp", "kokoro", "voice"],
+    providers: ["stripe", "smtp", "kokoro", "voice", "twinscan"],
     settings: ["mail", "voice"],
     tests: ["stripe", "smtp", "mail-message", "voice"],
   },
