@@ -35,7 +35,7 @@ export const PRODUCT_TYPES: readonly ProductTypeInfo[] = [
   {
     key: "physical",
     label: "Physical product, no electronics",
-    hidden: ["design/schematic", "prototype/wiring"],
+    hidden: ["design/studio", "design/schematic", "prototype/wiring"],
     requirementColumns: [{ key: "use", label: "Use condition" }, { key: "material", label: "Material or finish" }, TESTED_BY],
   },
 ];

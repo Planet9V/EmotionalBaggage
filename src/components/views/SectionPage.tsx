@@ -18,6 +18,7 @@ import { EnclosureView } from "@/components/enclosure/EnclosureView";
 import { SchematicView } from "./SchematicView";
 import { ChallengeView } from "./ChallengeView";
 import { ItemsView } from "./ItemsView";
+import { HardwareStudioView } from "./HardwareStudioView";
 import { ModelView } from "./ModelView";
 import { MonitorView } from "./MonitorView";
 import { PrintFlowView } from "@/components/printing/PrintFlowView";
@@ -56,6 +57,7 @@ const VIEWS: Record<Section["view"], (p: ViewProps) => React.ReactNode> = {
   items: ItemsView,
   challenge: ChallengeView,
   research: ResearchView,
+  studio: HardwareStudioView,
   model: ModelView,
   bom: BomView,
   sourcing: SourcingBoard,
@@ -115,7 +117,7 @@ export function SectionPage({ stageKey, sectionKey }: { stageKey: string; sectio
       >
         {project && <DraftButton key={`${project.id}:${storeKey(stage, section)}`} projectId={project.id} store={storeKey(stage, section)} sectionLabel={section.label} />}
       </PageHeader>
-      <div className="px-8 py-6">
+      <div className={section.view === "studio" ? "px-4 py-4" : "px-8 py-6"}>
         {loading ? (
           <LoadingBlocks rows={2} label="Loading the concept" />
         ) : !project ? (

@@ -515,9 +515,12 @@ describe("Postgres-only secrets, PLANNER_URL fallback, and multi-tenant proxy", 
     expect(normalizeAllowedProxyPath(["api", "integrations", "shipwright", "health"])).toBe(
       "/api/integrations/shipwright/health"
     );
+    expect(normalizeAllowedProxyPath(["api", "policy", "leases"])).toBe("/api/policy/leases");
 
     expect(normalizeAllowedProxyPath([])).toBeNull();
     expect(normalizeAllowedProxyPath(["api", "admin", "credentials"])).toBeNull();
+    expect(normalizeAllowedProxyPath(["api", "lidar", "scan"])).toBeNull();
+    expect(normalizeAllowedProxyPath(["api", "robots", "status"])).toBeNull();
     expect(normalizeAllowedProxyPath(["api", "microbit", "..", "admin"])).toBeNull();
     expect(normalizeAllowedProxyPath(["api", "microbit", "a\\b"])).toBeNull();
     expect(normalizeAllowedProxyPath(["health"])).toBeNull();

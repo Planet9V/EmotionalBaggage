@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { ChevronRight, Eye, EyeOff, RotateCcw } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { HardwareConceptLink } from "@/lib/twinscan/link";
 import { Button } from "@/components/ui/button";
 import { authoredOf } from "@/lib/enclosure/authored";
 import { ENCLOSURE_STORE } from "@/lib/process/computed";
@@ -33,7 +34,6 @@ import { fileSlug } from "@/lib/format";
 import { LoadingBlocks } from "@/components/ui/states";
 import { Card } from "@/components/ui/Card";
 import { useDark } from "@/lib/useDark";
-import { TwinscanWorkbenchPanel } from "@/components/twinscan/TwinscanWorkbenchPanel";
 
 const ModelCanvas = dynamic(() => import("@/components/three/ModelCanvas"), {
   ssr: false,
@@ -79,6 +79,13 @@ export function ModelView({ project }: ViewProps) {
   const wiringItems = useItems(project.id, STORE.wiring);
   const { pins: pinRows } = usePins(project.id);
   const qc = useQueryClient();
+  const hardwareLinkQuery = useQuery({
+    queryKey: ["hardware-link", project.id],
+    queryFn: () => api<{ link: HardwareConceptLink | null }>(`/api/projects/${encodeURIComponent(project.id)}/hardware-link`),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const hardwareLink = hardwareLinkQuery.data?.link ?? null;
   const [mode, setMode] = useState<TransformMode>("translate");
   const [measure, setMeasure] = useState(false);
   const [measurement, setMeasurement] = useState<Measurement>(null);
@@ -201,7 +208,24 @@ export function ModelView({ project }: ViewProps) {
     <div className="flex flex-col gap-6">
       {(error || writeError) && <p className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{error || writeError}</p>}
 
-      <TwinscanWorkbenchPanel projectId={project.id} />
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-surface px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
+          <span>
+            Concept geometry synced with Shipwright Parts, Enclosure &amp; Wiring.
+          </span>
+          {hardwareLink?.twinscanProjectId && (
+            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
+              Hardware Studio: {hardwareLink.twinscanProjectId}
+              {hardwareLink.lastSyncedRev ? ` · rev #${hardwareLink.lastSyncedRev}` : ""}
+            </span>
+          )}
+        </div>
+        <Button asChild size="sm" variant="outline">
+          <Link href="/s/design/studio">
+            Open in Hardware Studio <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+          </Link>
+        </Button>
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-[240px_minmax(0,1fr)_320px]">
         {/* Parts list */}

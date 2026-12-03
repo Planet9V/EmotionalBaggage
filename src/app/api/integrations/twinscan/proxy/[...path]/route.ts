@@ -28,7 +28,7 @@ async function handleProxy(method: ProxyMethod, req: Request, { params }: Ctx): 
   if (!normalizedPath) {
     throw new HttpError(
       403,
-      "Blocked by Hardware Engine proxy allowlist. Only /api/microbit/... and /api/integrations/shipwright/... are permitted."
+      "Blocked by Hardware Engine proxy allowlist. Only /api/microbit/..., /api/integrations/shipwright/..., and /api/policy/... are permitted."
     );
   }
 

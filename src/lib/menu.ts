@@ -12,6 +12,7 @@ export type Section = {
     | "items"
     | "challenge"
     | "research"
+    | "studio"
     | "model"
     | "bom"
     | "sourcing"
@@ -194,6 +195,12 @@ export const STAGES: Stage[] = [
           { key: "response", label: "Response" },
         ],
         addLabel: "Add requirement",
+      },
+      {
+        key: "studio",
+        label: "Hardware Studio",
+        blurb: "Interactive 3D PBR assembly, parametric CSG CAD, pin schematic, carrier PCB, virtual sensors, and AI hardware co-pilot.",
+        view: "studio",
       },
       {
         key: "model",

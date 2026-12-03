@@ -4,8 +4,8 @@
  */
 import type { HardwareEnvelopeSkuTier, HardwareEnvelopeUnit, HardwareEnvelopeV2 } from "./client";
 
-/** Default TwinScan project ID used when no custom link is stored for a concept. */
-const DEFAULT_TWINSCAN_PROJECT_ID = "mb_6aba1e9c";
+/** Default fallback when no custom link is stored for a concept (empty to prevent cross-concept bleed). */
+const DEFAULT_TWINSCAN_PROJECT_ID = "";
 
 /** Per-unit economics summary derived from a `hardware.envelope/v2` payload. */
 interface TwinscanUnitRollup {

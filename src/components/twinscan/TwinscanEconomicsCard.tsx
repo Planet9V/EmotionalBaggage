@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api } from "@/lib/client";
 import { formatMoney, formatPercent } from "@/lib/economics/money";
 import type { TwinscanEnvelopeResult, TwinscanHealthResult } from "@/lib/twinscan/client";
+import type { HardwareConceptLink } from "@/lib/twinscan/link";
 import {
   readLinkedTwinscanProjectId,
   summarizeTwinscanEnvelope,
@@ -32,8 +33,24 @@ interface TwinscanEconomicsCardProps {
  * views remain completely unchanged.
  */
 export function TwinscanEconomicsCard({ projectId, currency }: TwinscanEconomicsCardProps) {
-  const [linkedId, setLinkedId] = useState<string>(() => readLinkedTwinscanProjectId(projectId));
-  const [draftId, setDraftId] = useState<string>(() => readLinkedTwinscanProjectId(projectId));
+  const qc = useQueryClient();
+  const [manualId, setManualId] = useState<string>("");
+  const [draftId, setDraftId] = useState<string>("");
+
+  const hardwareLinkQuery = useQuery({
+    queryKey: ["hardware-link", projectId],
+    queryFn: () =>
+      api<{ link: HardwareConceptLink | null }>(
+        `/api/projects/${encodeURIComponent(projectId)}/hardware-link`
+      ),
+    retry: false,
+    staleTime: 30_000,
+  });
+
+  const linkedId =
+    manualId ||
+    hardwareLinkQuery.data?.link?.twinscanProjectId ||
+    readLinkedTwinscanProjectId(projectId);
 
   const health = useQuery({
     queryKey: ["twinscan-health"],
@@ -63,11 +80,21 @@ export function TwinscanEconomicsCard({ projectId, currency }: TwinscanEconomics
   const summary = envelope ? summarizeTwinscanEnvelope(envelope) : null;
   const fm = (amount: number) => formatMoney(amount, currency);
 
-  const applyLink = () => {
-    const next = draftId.trim();
+  const applyLink = async () => {
+    const next = (draftId || linkedId).trim();
     if (!next) return;
-    setLinkedId(next);
+    setManualId(next);
+    setDraftId(next);
     writeLinkedTwinscanProjectId(projectId, next);
+    try {
+      await api(`/api/projects/${encodeURIComponent(projectId)}/hardware-link`, {
+        method: "PUT",
+        body: JSON.stringify({ twinscanProjectId: next }),
+      });
+      await qc.invalidateQueries({ queryKey: ["hardware-link", projectId] });
+    } catch {
+      // keep UI responsive
+    }
   };
 
   const primaryToolheads = summary?.units[0]?.toolheadMap ?? {};
@@ -82,16 +109,16 @@ export function TwinscanEconomicsCard({ projectId, currency }: TwinscanEconomics
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Input
-            value={draftId}
+            value={draftId || linkedId}
             onChange={(e) => setDraftId(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") applyLink();
+              if (e.key === "Enter") void applyLink();
             }}
             aria-label="Linked TwinScan project ID"
             className="h-8 w-36 font-mono text-xs"
-            placeholder="mb_6aba1e9c"
+            placeholder="mb_9a04d116"
           />
-          <Button size="sm" variant="outline" className="h-8" onClick={applyLink}>
+          <Button size="sm" variant="outline" className="h-8" onClick={() => void applyLink()}>
             Load
           </Button>
           <Button

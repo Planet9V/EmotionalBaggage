@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Download, Layers, Radio, RefreshCw } from "lucide-react";
+import { Download, Layers, Radio, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,8 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ErrorLine } from "@/components/ui/states";
 import { api } from "@/lib/client";
 import { downloadFile } from "@/lib/download";
+import { keys } from "@/lib/queries";
+import type { HardwareConceptLink } from "@/lib/twinscan/link";
 import type {
   TwinscanEnvelopeResult,
   TwinscanHealthResult,
@@ -21,16 +24,13 @@ import {
   summarizeTwinscanEnvelope,
   writeLinkedTwinscanProjectId,
 } from "@/lib/twinscan/economics";
-import { NativeHardwareWorkbench } from "./NativeHardwareWorkbench";
 import { DeviceLinkFieldTestPanel } from "./DeviceLinkFieldTestPanel";
-
-type WorkbenchTab = "workbench" | "field-tests";
 
 interface TwinscanWorkbenchPanelProps {
   /** Current Shipwright concept ID. */
   projectId: string;
-  /** Optional initial tab when opened (defaults to `"workbench"`). */
-  defaultTab?: WorkbenchTab;
+  /** Retained for BuildsView compatibility. */
+  defaultTab?: "field-tests";
 }
 
 function decodeBase64ToBytes(b64: string): Uint8Array {
@@ -43,26 +43,36 @@ function decodeBase64ToBytes(b64: string): Uint8Array {
 }
 
 /**
- * Native authenticated Hardware Engine (TwinScan) Workbench & Multi-Device Field-Test bar
- * for Shipwright Stage 3 (3D Model) and Stage 4 (Prototype Builds).
- *
- * Eliminates the external `twinscan-web` iframe: all 3D previews, part library lookups,
- * design imports, Snapmaker U1 `.3MF` / STL / Gerber / PlatformIO downloads, WebSerial
- * captures, and field-test launch gates run natively inside Shipwright's authenticated shell.
+ * Authenticated Hardware Engine Stage 4 Panel: links the active Shipwright concept
+ * to TwinScan's Hardware Studio project, syncs `hardware.envelope/v2`, builds Snapmaker U1
+ * multi-body `.3MF` packages, and executes multi-device field tests that write Acceptance gates.
  */
-export function TwinscanWorkbenchPanel({ projectId, defaultTab = "workbench" }: TwinscanWorkbenchPanelProps) {
+export function TwinscanWorkbenchPanel({ projectId }: TwinscanWorkbenchPanelProps) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<WorkbenchTab>(defaultTab);
-  const [linkedId, setLinkedId] = useState<string>(() => readLinkedTwinscanProjectId(projectId));
-  const [draftId, setDraftId] = useState<string>(() => readLinkedTwinscanProjectId(projectId));
+  const [manualId, setManualId] = useState<string>("");
+  const [draftId, setDraftId] = useState<string>("");
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncNotice, setSyncNotice] = useState("");
   const [syncError, setSyncError] = useState("");
   const [jobBusy, setJobBusy] = useState(false);
   const [jobNotice, setJobNotice] = useState("");
   const [jobError, setJobError] = useState("");
-  const [incomingTelemetry, setIncomingTelemetry] = useState("");
+
+  const hardwareLinkQuery = useQuery({
+    queryKey: ["hardware-link", projectId],
+    queryFn: () =>
+      api<{ link: HardwareConceptLink | null }>(
+        `/api/projects/${encodeURIComponent(projectId)}/hardware-link`
+      ),
+    retry: false,
+    staleTime: 30_000,
+  });
+
+  const linkedId =
+    manualId ||
+    hardwareLinkQuery.data?.link?.twinscanProjectId ||
+    readLinkedTwinscanProjectId(projectId);
 
   const health = useQuery({
     queryKey: ["twinscan-health"],
@@ -88,47 +98,56 @@ export function TwinscanWorkbenchPanel({ projectId, defaultTab = "workbench" }: 
   const envelope = envelopeQuery.data?.envelope ?? null;
   const summary = envelope ? summarizeTwinscanEnvelope(envelope) : null;
 
-  const selectProject = (nextId: string) => {
+  const selectProject = async (nextId: string) => {
     const next = nextId.trim();
     if (!next) return;
-    setLinkedId(next);
+    setManualId(next);
     setDraftId(next);
     writeLinkedTwinscanProjectId(projectId, next);
     setSyncNotice("");
     setSyncError("");
     setJobNotice("");
     setJobError("");
+    try {
+      await api(`/api/projects/${encodeURIComponent(projectId)}/hardware-link`, {
+        method: "PUT",
+        body: JSON.stringify({ twinscanProjectId: next }),
+      });
+      await qc.invalidateQueries({ queryKey: ["hardware-link", projectId] });
+    } catch {
+      // Non-fatal UI fallback
+    }
   };
 
   const handleSyncEnvelope = async () => {
     setSyncError("");
     setSyncNotice("");
-    if (!envelope) {
-      await envelopeQuery.refetch();
+    if (!linkedId) {
+      setSyncError("Open Hardware Studio or link a Hardware Studio project ID first.");
       return;
     }
     setSyncBusy(true);
     try {
-      const nextPayload = {
-        ...envelope,
-        revision: {
-          ...envelope.revision,
-          seq: (envelope.revision?.seq ?? 1) + 1,
-          source: "shipwright",
-        },
-      };
-      const res = await api<TwinscanSyncResult>("/api/integrations/twinscan/envelope", {
+      const mat = await api<{
+        ok: boolean;
+        summary: { bomCount: number; wireCount: number; revisionSeq: number };
+      }>("/api/integrations/twinscan/materialize", {
         method: "POST",
         body: JSON.stringify({
-          envelope: nextPayload,
-          force: false,
-          projectId,
+          shipwrightProjectId: projectId,
+          twinscanProjectId: linkedId,
+          replaceExisting: true,
         }),
       });
-      await qc.invalidateQueries({ queryKey: ["twinscan-envelope", linkedId] });
-      const rev = res.envelope?.revision?.seq ?? nextPayload.revision.seq;
-      const count = res.updated_project_ids?.length ?? envelope.units.length;
-      setSyncNotice(`Synced hardware.envelope/v2 rev #${rev} (${count} unit${count === 1 ? "" : "s"}).`);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["twinscan-envelope", linkedId] }),
+        qc.invalidateQueries({ queryKey: ["hardware-link", projectId] }),
+        qc.invalidateQueries({ queryKey: keys.itemsOf(projectId) }),
+        qc.invalidateQueries({ queryKey: keys.files(projectId) }),
+      ]);
+      setSyncNotice(
+        `Synced rev #${mat.summary.revisionSeq} (${mat.summary.bomCount} parts, ${mat.summary.wireCount} wires materialized into Shipwright).`
+      );
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : "Could not sync envelope.");
     } finally {
@@ -199,7 +218,7 @@ export function TwinscanWorkbenchPanel({ projectId, defaultTab = "workbench" }: 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold tracking-tight text-primary">
-                Native 3D Hardware Workbench &amp; Field-Test Studio
+                Device Link &amp; Field-Test Studio
               </h2>
               <StatusBadge tone={statusTone}>{statusLabel}</StatusBadge>
               {summary && (
@@ -210,14 +229,15 @@ export function TwinscanWorkbenchPanel({ projectId, defaultTab = "workbench" }: 
               )}
             </div>
             <p className="text-xs text-secondary">
-              {configured
-                ? "Native authenticated Three.js CAD, Snapmaker U1 multi-body .3MF, PlatformIO firmware, WebSerial monitor, and multi-device field tests."
-                : "Configure TWINSCAN_API_URL or PLANNER_URL (or save the Planner address in Admin) to enable the native Hardware Engine."}
+              Validate BLE / multi-device bench telemetry against Hardware Studio Envelope v2 and record Acceptance test gates.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button asChild size="sm" variant="outline">
+            <Link href="/s/design/studio">Open Hardware Studio</Link>
+          </Button>
           {configured && (
             <>
               <Button
@@ -246,8 +266,8 @@ export function TwinscanWorkbenchPanel({ projectId, defaultTab = "workbench" }: 
             aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
           >
-            <Box className="h-3.5 w-3.5" aria-hidden />
-            {open ? "Hide workbench" : "Open native workbench"}
+            <Radio className="h-3.5 w-3.5" aria-hidden />
+            {open ? "Hide field tests" : "Run field tests"}
           </Button>
         </div>
       </div>
@@ -267,124 +287,41 @@ export function TwinscanWorkbenchPanel({ projectId, defaultTab = "workbench" }: 
 
       {open && (
         <div className="mt-4 space-y-4 border-t border-hairline pt-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="block">
-                <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.18em] text-muted">
-                  Linked engine project ID
-                </span>
-                <Input
-                  value={draftId}
-                  onChange={(e) => setDraftId(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") selectProject(draftId);
-                  }}
-                  placeholder="mb_c54f4053"
-                  className="h-8 w-44 font-mono text-xs"
-                  aria-label="Linked engine project ID"
-                />
-              </label>
-              <Button size="sm" variant="outline" className="h-8" onClick={() => selectProject(draftId)}>
-                Link
-              </Button>
-            </div>
-
-            <div
-              className="inline-flex rounded-md border border-hairline bg-subtle p-0.5"
-              role="tablist"
-              aria-label="Native Hardware Workbench views"
-            >
-              <Button
-                size="sm"
-                role="tab"
-                aria-selected={tab === "workbench"}
-                variant={tab === "workbench" ? "subtle" : "ghost"}
-                className="h-7 text-xs"
-                onClick={() => setTab("workbench")}
-              >
-                <Box className="h-3.5 w-3.5" aria-hidden />
-                3D Workbench
-              </Button>
-              <Button
-                size="sm"
-                role="tab"
-                aria-selected={tab === "field-tests"}
-                variant={tab === "field-tests" ? "subtle" : "ghost"}
-                className="h-7 text-xs"
-                onClick={() => setTab("field-tests")}
-              >
-                <Radio className="h-3.5 w-3.5" aria-hidden />
-                Device Link &amp; Field Tests
-              </Button>
-            </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="block">
+              <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.18em] text-muted">
+                Linked engine project ID
+              </span>
+              <Input
+                value={draftId || linkedId}
+                onChange={(e) => setDraftId(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void selectProject(draftId || linkedId);
+                }}
+                placeholder="mb_9a04d116"
+                className="h-8 w-44 font-mono text-xs"
+                aria-label="Linked engine project ID"
+              />
+            </label>
+            <Button size="sm" variant="outline" className="h-8" onClick={() => void selectProject(draftId || linkedId)}>
+              Link
+            </Button>
           </div>
-
-          {summary && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-lg border border-hairline bg-subtle p-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">Family</p>
-                <p className="mt-1 truncate text-sm font-medium text-primary">{summary.familyName}</p>
-                <p className="font-mono text-[11px] text-secondary">
-                  rev #{summary.revisionSeq} · {summary.revisionSource}
-                </p>
-              </div>
-              <div className="rounded-lg border border-hairline bg-subtle p-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">Prototype BOM</p>
-                <p className="mt-1 font-mono text-sm font-semibold text-primary">
-                  ${summary.totalPrototypeBomUsd.toFixed(2)}
-                </p>
-                <p className="font-mono text-[11px] text-secondary">
-                  Total w/ filament: ${summary.totalPrototypeCostUsd.toFixed(2)}
-                </p>
-              </div>
-              <div className="rounded-lg border border-hairline bg-subtle p-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">Snapmaker U1</p>
-                <p className="mt-1 font-mono text-sm font-semibold text-primary">
-                  {summary.totalFilamentGrams.toFixed(1)} g
-                </p>
-                <p className="font-mono text-[11px] text-secondary">
-                  ${summary.totalFilamentCostUsd.toFixed(2)} filament · 4 toolheads
-                </p>
-              </div>
-              <div className="rounded-lg border border-hairline bg-subtle p-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">ERC &amp; Fit</p>
-                <p className="mt-1 text-sm font-medium text-primary">
-                  {summary.allErcOk ? "ERC pass" : "ERC conflict"}
-                </p>
-                <p className="font-mono text-[11px] text-secondary">
-                  {summary.totalCollisions} CAD collision{summary.totalCollisions === 1 ? "" : "s"}
-                </p>
-              </div>
-            </div>
-          )}
 
           {!configured ? (
             <div className="rounded-xl border border-dashed border-hairline bg-subtle px-5 py-8 text-center">
               <p className="text-sm font-medium text-primary">Hardware Engine address not configured</p>
               <p className="mt-1 text-xs text-secondary">
                 Set <span className="font-mono text-primary">TWINSCAN_API_URL</span> or{" "}
-                <span className="font-mono text-primary">PLANNER_URL</span> (for example{" "}
-                <span className="font-mono text-primary">http://planner:8000</span>) to activate the native 3D
-                workbench and field-test studio.
+                <span className="font-mono text-primary">PLANNER_URL</span> to activate field-test verification.
               </p>
             </div>
-          ) : tab === "workbench" ? (
-            <NativeHardwareWorkbench
-              linkedProjectId={linkedId}
-              onSelectProjectId={selectProject}
-              envelope={envelope}
-              onSendTelemetryToFieldTest={(captured) => {
-                setIncomingTelemetry(captured);
-                setTab("field-tests");
-              }}
-            />
           ) : (
             <DeviceLinkFieldTestPanel
-              key={`ft-${linkedId}-${incomingTelemetry.length}`}
+              key={`ft-${linkedId}`}
               shipwrightProjectId={projectId}
               twinscanProjectId={linkedId}
               envelope={envelope}
-              incomingTelemetry={incomingTelemetry}
             />
           )}
         </div>

@@ -998,13 +998,13 @@ export async function submitTwinscanFieldTest(
 }
 
 /** Allowed upstream path prefixes for the authenticated Shipwright → Hardware Engine proxy. */
-const ALLOWED_PROXY_PREFIXES = ["/api/microbit/", "/api/integrations/shipwright/"] as const;
+const ALLOWED_PROXY_PREFIXES = ["/api/microbit/", "/api/integrations/shipwright/", "/api/policy/"] as const;
 
 /**
  * Validates and normalizes an upstream Hardware Engine proxy path against the strict allowlist.
  *
  * Rejects path traversal (`..`), backslashes, control characters, or any path outside
- * `/api/microbit/...` and `/api/integrations/shipwright/...`.
+ * `/api/microbit/...`, `/api/integrations/shipwright/...`, and `/api/policy/...`.
  *
  * @param segments - Catch-all route segments from `/api/integrations/twinscan/proxy/[...path]`.
  * @returns Normalized leading-slash path, or `null` when disallowed.
