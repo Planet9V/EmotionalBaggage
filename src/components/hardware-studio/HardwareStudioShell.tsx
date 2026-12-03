@@ -479,12 +479,12 @@ export function HardwareStudioShell({
         const linkPromise =
           shipwrightProjectId && !selectId
             ? api<{ link: HardwareConceptLink | null; conceptByTwinscanId?: Record<string, string> }>(
-                `/api/projects/${encodeURIComponent(shipwrightProjectId)}/hardware-link`
-              ).catch(() => ({ link: null, conceptByTwinscanId: undefined }))
+              `/api/projects/${encodeURIComponent(shipwrightProjectId)}/hardware-link`
+            ).catch(() => ({ link: null, conceptByTwinscanId: undefined }))
             : Promise.resolve<{
-                link: HardwareConceptLink | null;
-                conceptByTwinscanId?: Record<string, string>;
-              }>({ link: null });
+              link: HardwareConceptLink | null;
+              conceptByTwinscanId?: Record<string, string>;
+            }>({ link: null });
 
         const [cat, projRes, hw, cadCat, linkRes] = await Promise.all([
           getMicrobitCatalog(),
@@ -2286,6 +2286,27 @@ export function HardwareStudioShell({
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {bottomTab === "pack" && shipwrightProjectId && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-950/35 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <StudioBadge variant="lime" className="gap-1 text-[10px]">
+                <CheckCircle2 className="h-3 w-3" />
+                Prototype Ready
+              </StudioBadge>
+              <span className="text-xs font-medium text-emerald-100">
+                Your wiring, parts &amp; enclosure are synced — step through the top-down 3D assembly guide or export a narrated video.
+              </span>
+            </div>
+            <Link
+              href="/s/prototype/wiring#virtual-assembly"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/20 px-3 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden />
+              Prototype Ready → Open Virtual Assembly &amp; Video
+            </Link>
           </div>
         )}
 

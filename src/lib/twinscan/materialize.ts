@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
+import { emitAssemblyReadyIfEligible } from "@/lib/assembly/server";
 import { auditIn, logEventIn, tx } from "@/lib/db";
 import type { Geometry, NetClass } from "@/lib/domain/schemas";
 import { inferNetClass } from "@/lib/domain/wire";
 import { authoredEnclosure, authoredOf, type AuthoredEnclosure } from "@/lib/enclosure/authored";
 import { fileSlug } from "@/lib/format";
+import { libraryEntryById } from "@/lib/parts/library";
 import { SOURCES_STORE } from "@/lib/story/parts";
 import { proxyTwinscanRequest, type HardwareEnvelopeV2 } from "./client";
 import {
@@ -53,6 +55,77 @@ function round2(n: number): number {
 
 function positiveOr(n: unknown, fallback: number): number {
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? round2(n) : fallback;
+}
+
+function optionalPositive(n: unknown): number | undefined {
+  const parsed = typeof n === "number" ? n : typeof n === "string" && n.trim() !== "" ? Number(n) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? round2(parsed) : undefined;
+}
+
+function inferShipwrightLibraryId(...hints: Array<string | null | undefined>): string | undefined {
+  const hay = hints.filter(Boolean).join(" ").toLowerCase();
+  if (!hay) return undefined;
+  let candidate: string | undefined;
+  if (hay.includes("xiao_esp32s3") || hay.includes("xiao esp32s3") || hay.includes("xiao-esp32s3")) {
+    candidate = "xiao-esp32s3-ext-3v3";
+  } else if (hay.includes("max98357")) {
+    candidate = "max98357a-breakout";
+  } else if (hay.includes("mpu6050") || hay.includes("gy-521")) {
+    candidate = "gy-521-mpu6050";
+  } else if (hay.includes("dfplayer")) {
+    candidate = "dfplayer-mini";
+  } else if (hay.includes("ssd1306")) {
+    candidate = "ssd1306-oled-i2c";
+  } else if (hay.includes("speaker")) {
+    candidate = "speaker-small";
+  } else if (hay.includes("resistor") || /\b10k\b/.test(hay)) {
+    candidate = "resistor-axial";
+  } else if (hay.includes("jst-ph") || hay.includes("jst_ph")) {
+    candidate = "jst-ph-2";
+  }
+  return candidate && libraryEntryById(candidate) ? candidate : undefined;
+}
+
+function inferConnectionKind(...hints: Array<string | null | undefined>): string {
+  const hay = hints.filter(Boolean).join(" ").toLowerCase();
+  if (hay.includes("jst-ph") || hay.includes("jst_ph") || hay.includes("jst ph") || hay.includes("lipo")) {
+    return "jst-ph";
+  }
+  if (hay.includes("jst-xh") || hay.includes("jst_xh") || hay.includes("jst xh")) {
+    return "jst-xh";
+  }
+  if (hay.includes("dupont")) return "dupont";
+  if (hay.includes("molex")) return "molex-kk";
+  if (hay.includes("screw terminal")) return "screw";
+  return "solder";
+}
+
+function normalizeWireColour(rawColor: string | undefined, netClass: NetClass): string {
+  const raw = (rawColor || "").trim().toLowerCase();
+  const named = ["red", "black", "yellow", "green", "blue", "white", "orange", "purple", "brown", "grey"];
+  if (named.includes(raw)) return raw;
+  if (raw === "gray") return "grey";
+
+  const hex = raw.replace(/^#/, "");
+  if (/^[0-9a-f]{6}$/.test(hex)) {
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    if (r < 45 && g < 45 && b < 45) return "black";
+    if (r > 220 && g > 220 && b > 220) return "white";
+    if (Math.abs(r - g) < 22 && Math.abs(g - b) < 22) return r < 100 ? "black" : "grey";
+    if (r > 180 && g < 95 && b < 95) return "red";
+    if (r > 200 && g >= 95 && g <= 175 && b < 80) return "orange";
+    if (r > 200 && g > 175 && b < 100) return "yellow";
+    if (g >= r && g >= b) return "green";
+    if (b >= r && b >= g) return r > 125 ? "purple" : "blue";
+    if (r > 100 && g > 55 && b < 60) return "brown";
+  }
+
+  if (netClass === "ground") return "black";
+  if (netClass === "power") return "red";
+  if (netClass === "audio") return "white";
+  return "blue";
 }
 
 /**
@@ -179,6 +252,9 @@ export function buildMaterializedBomItems(
   const boardDims = board?.dimensions_mm ?? [21, 17.8, 7.2];
   const boardPins = normalizeCatalogList(board?.pins ?? catalog.pins).map((p) => p.id).filter(Boolean);
 
+  const boardLibrary = inferShipwrightLibraryId(boardId, board?.name);
+  const boardCurrentMa = optionalPositive((envBoardItem as Record<string, unknown> | undefined)?.current_ma);
+
   const rows: MaterializedItemRow[] = [
     {
       section: "design/bom",
@@ -191,6 +267,11 @@ export function buildMaterializedBomItems(
         ...(boardCost > 0 ? { line: boardCost } : {}),
         source: "Hardware Studio Catalog",
         pins: boardPins,
+        boardId,
+        ...(opts?.prefix ? { unitPrefix: opts.prefix } : {}),
+        ...(boardLibrary ? { library: boardLibrary } : {}),
+        connection: "solder",
+        ...(boardCurrentMa !== undefined ? { currentMa: boardCurrentMa } : {}),
         hardwareStudioSource: true,
         hardwareStudioId: `${pfx}${boardId}`,
         geometry: twinscanToShipwrightGeometry(boardDims, [xShift, 0, 0]),
@@ -207,6 +288,11 @@ export function buildMaterializedBomItems(
     const wiredPins = [att.pin, att.secondary_pin, "3V", "GND"]
       .filter((p): p is string => typeof p === "string" && p.trim().length > 0);
     const uniquePins = [...new Set(wiredPins)];
+    const accLibrary = inferShipwrightLibraryId(att.accessory_id, spec?.name, att.label);
+    const accConnection = inferConnectionKind(att.accessory_id, spec?.name, att.label, spec?.notes, spec?.power_note);
+    const accCurrentMa = optionalPositive(
+      spec?.current_ma ?? (envBom as Record<string, unknown> | undefined)?.current_ma
+    );
 
     const fallbackPos: [number, number, number] = att.position_mm ?? [
       round2(((idx % 3) - 1) * 24),
@@ -225,6 +311,11 @@ export function buildMaterializedBomItems(
         ...(unitCost > 0 ? { line: unitCost } : {}),
         source: spec?.vendor || "Hardware Studio Catalog",
         pins: uniquePins,
+        boardId,
+        ...(opts?.prefix ? { unitPrefix: opts.prefix } : {}),
+        ...(accLibrary ? { library: accLibrary } : {}),
+        connection: accConnection,
+        ...(accCurrentMa !== undefined ? { currentMa: accCurrentMa } : {}),
         hardwareStudioSource: true,
         hardwareStudioId: `${pfx}${att.id}`,
         accessoryId: att.accessory_id,
@@ -279,6 +370,8 @@ export function buildMaterializedBomItems(
         ...(filamentCost > 0 ? { line: filamentCost } : {}),
         source: "Snapmaker U1 (4-toolhead)",
         pins: [],
+        boardId,
+        ...(opts?.prefix ? { unitPrefix: opts.prefix } : {}),
         hardwareStudioSource: true,
         hardwareStudioId: `${pfx}enclosure`,
         geometry: encGeometry,
@@ -338,6 +431,9 @@ export function buildMaterializedWireItems(project: MicrobitProject, prefix?: st
               : fromPin
             : `${fromPin}_${toRef}`;
 
+      const colour = normalizeWireColour(step.color, netClass);
+      const wireConnection = inferConnectionKind(step.accessory, step.instruction);
+
       rows.push({
         section: "design/wiring",
         title: `${fromRef} ${fromPin} → ${toRef} ${toPin}`,
@@ -351,6 +447,10 @@ export function buildMaterializedWireItems(project: MicrobitProject, prefix?: st
           toPin,
           net,
           netClass,
+          colour,
+          connection: wireConnection,
+          ...(prefix ? { unitPrefix: prefix } : {}),
+          ...(project.board_id ? { boardId: project.board_id } : {}),
           hardwareStudioSource: true,
         },
       });
@@ -395,6 +495,10 @@ export function buildMaterializedWireItems(project: MicrobitProject, prefix?: st
           toPin: pair.toPin,
           net: pair.net,
           netClass: pair.netClass,
+          colour: normalizeWireColour(undefined, pair.netClass),
+          connection: inferConnectionKind(att.accessory_id, att.label),
+          ...(prefix ? { unitPrefix: prefix } : {}),
+          ...(project.board_id ? { boardId: project.board_id } : {}),
           hardwareStudioSource: true,
         },
       });
@@ -788,6 +892,15 @@ export async function materializeTwinscanToShipwright(params: {
     lastSyncedAt: new Date().toISOString(),
     lastMaterializedSummary: summary,
   });
+
+  try {
+    await emitAssemblyReadyIfEligible(shipwrightProjectId, "hardware.materialized");
+  } catch (err) {
+    console.error(
+      `[materialize] Non-blocking assembly.ready hook failed for ${shipwrightProjectId}:`,
+      err
+    );
+  }
 
   return {
     ok: true,

@@ -53,6 +53,7 @@ import { InboxView } from "@/components/channels/InboxView";
 import { RepliesView } from "@/components/channels/RepliesView";
 import { ReviewsView } from "@/components/channels/ReviewsView";
 import { OwnPage } from "@/components/story/OwnPage";
+import { SavedAssemblyVideosBanner } from "@/components/assembly/SavedAssemblyVideosBanner";
 const VIEWS: Record<Section["view"], (p: ViewProps) => React.ReactNode> = {
   items: ItemsView,
   challenge: ChallengeView,
@@ -130,6 +131,11 @@ export function SectionPage({ stageKey, sectionKey }: { stageKey: string; sectio
           <>
             <SectionLockBanner projectId={project.id} stageKey={stage.key} sectionKey={section.key} />
             <SectionAssist key={`assist:${project.id}`} projectId={project.id} store={storeKey(stage, section)} />
+            {stage.key === "prototype" &&
+              section.key === "assembly" &&
+              productType(type).key === "electronics" && (
+                <SavedAssemblyVideosBanner projectId={project.id} />
+              )}
             <View key={`${project.id}:${stage.key}/${section.key}`} project={project} stage={stage} section={section} store={storeKey(stage, section)} />
           </>
         )}

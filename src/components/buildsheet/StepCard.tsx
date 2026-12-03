@@ -1,6 +1,8 @@
 "use client";
 
+import { Play } from "lucide-react";
 import { RowActions } from "@/components/drafts/RowActions";
+import { Button } from "@/components/ui/button";
 import { NET_COLOR } from "@/lib/domain";
 import { CHECK_TEXT, type PartLite, type Step } from "./derive";
 import { StatusControl } from "./StatusControl";
@@ -18,8 +20,23 @@ function End({ refId, pin, parts }: { refId: string; pin: string; parts: Map<str
   );
 }
 
-export function StepCard({ step, parts, onStatus, readOnly = false }: { step: Step; parts: Map<string, PartLite>; onStatus: (s: string) => void; /** shows the status as words, with no controls: the public welcome page */ readOnly?: boolean }) {
+export function StepCard({
+  step,
+  parts,
+  onStatus,
+  onWatchStep,
+  readOnly = false,
+}: {
+  step: Step;
+  parts: Map<string, PartLite>;
+  onStatus: (s: string) => void;
+  /** Jumps the Virtual Assembly Studio 3D stage to this wire step. */
+  onWatchStep?: (wireIdOrRef: string) => void;
+  /** shows the status as words, with no controls: the public welcome page */
+  readOnly?: boolean;
+}) {
   const w = step.wire;
+  const watchToken = w.item.id ? String(w.item.id) : `${w.from}-${w.fromPin}-${w.to}-${w.toPin}`;
   return (
     <Card variant="flat" as="li" className="p-4 print:break-inside-avoid"
  data-step={step.n}>
@@ -44,7 +61,19 @@ export function StepCard({ step, parts, onStatus, readOnly = false }: { step: St
               <span className="font-mono text-xs text-secondary">{w.status}</span>
             ) : (
               <>
-                <span className="no-print flex items-center gap-1">
+                <span className="no-print flex flex-wrap items-center gap-1">
+                  {onWatchStep && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="chip"
+                      onClick={() => onWatchStep(watchToken)}
+                      aria-label={`Watch step ${step.n} (${w.name}) in 3D`}
+                    >
+                      <Play className="h-3 w-3" aria-hidden />
+                      Watch in 3D
+                    </Button>
+                  )}
                   <RowActions item={w.item} label={`joint ${w.name}`} />
                   <StatusControl status={w.status} name={w.name} onChange={onStatus} />
                 </span>

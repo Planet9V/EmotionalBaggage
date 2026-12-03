@@ -211,18 +211,23 @@ export function PairedDuoStagePanel({
             {mfgHexPacket}
           </div>
           {siblingProjects.length > 0 && onSwitchProject && (
-            <div className="flex flex-wrap gap-1 pt-1">
-              {siblingProjects.map((sib) => (
-                <Button
-                  key={sib.id}
-                  size="sm"
-                  variant={sib.id === project.id ? "default" : "outline"}
-                  className="h-6 px-2 text-[10px] cursor-pointer"
-                  onClick={() => onSwitchProject(sib.id)}
-                >
-                  {sib.product_family?.unit_role || sib.product_family?.unit_label || sib.name.split("—").pop()?.trim() || sib.name}
-                </Button>
-              ))}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {siblingProjects.map((sib) => {
+                const rawName = sib.name.includes("Unit A") || sib.name.includes("Unit B")
+                  ? sib.name.replace(/^.*?Unit\s+([AB])\s*[:—-]?\s*/i, "Unit $1: ")
+                  : sib.product_family?.unit_label || sib.name;
+                return (
+                  <Button
+                    key={sib.id}
+                    size="sm"
+                    variant={sib.id === project.id ? "default" : "outline"}
+                    className="h-auto min-h-6 max-w-full whitespace-normal px-2 py-1 text-left text-[10px] leading-tight cursor-pointer"
+                    onClick={() => onSwitchProject(sib.id)}
+                  >
+                    {rawName}
+                  </Button>
+                );
+              })}
             </div>
           )}
         </div>

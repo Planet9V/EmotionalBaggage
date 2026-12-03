@@ -1,8 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { Download, Printer, RotateCcw, Save } from "lucide-react";
+import {
+  VirtualAssemblyStudio,
+  type AssemblyFocusRequest,
+  type PrintableSafetySummary,
+} from "@/components/assembly/VirtualAssemblyStudio";
 import { Button } from "@/components/ui/button";
 import { api, useFilesChanged, useItems } from "@/lib/client";
 import { STORE } from "@/lib/domain";
@@ -71,6 +76,22 @@ export function BuildSheetView({ project, store }: ViewProps) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState("");
   const [actionError, setActionError] = useState("");
+  const [focusRequest, setFocusRequest] = useState<AssemblyFocusRequest | null>(null);
+  const [printDiagram, setPrintDiagram] = useState<{
+    dataUrl: string;
+    summary: PrintableSafetySummary;
+  } | null>(null);
+
+  const handleWatchStep = useCallback((wireIdOrRef: string) => {
+    setFocusRequest({ token: wireIdOrRef, nonce: Date.now() });
+  }, []);
+
+  const handleCaptureKeyframe = useCallback(
+    (dataUrl: string, summary: PrintableSafetySummary) => {
+      setPrintDiagram({ dataUrl, summary });
+    },
+    []
+  );
 
   const wires = useMemo(() => toWires(wiring.items), [wiring.items]);
   const parts = useMemo(() => partMap(partItems.items), [partItems.items]);
@@ -148,7 +169,13 @@ export function BuildSheetView({ project, store }: ViewProps) {
   const stepList = (list: typeof steps) => (
     <ol className="space-y-3">
       {list.map((s) => (
-        <StepCard key={s.wire.item.id} step={s} parts={parts} onStatus={(next) => setStatus(s.wire.item.id, s.wire.status, next)} />
+        <StepCard
+          key={s.wire.item.id}
+          step={s}
+          parts={parts}
+          onStatus={(next) => setStatus(s.wire.item.id, s.wire.status, next)}
+          onWatchStep={handleWatchStep}
+        />
       ))}
     </ol>
   );
@@ -157,8 +184,50 @@ export function BuildSheetView({ project, store }: ViewProps) {
     <div className="animate-enter bs-root space-y-8">
       <style>{PRINT_CSS}</style>
 
-      <div className="hidden print:block">
+      <div className="hidden space-y-4 print:block">
         <h2 className="text-xl font-semibold">Build sheet: {project.name}</h2>
+
+        {printDiagram && (
+          <figure className="space-y-1.5 print:break-inside-avoid">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={printDiagram.dataUrl}
+              alt={`Top-down annotated wiring reference for ${printDiagram.summary.unitLabel}`}
+              className="w-full max-w-3xl rounded border border-black object-contain"
+            />
+            <figcaption className="font-mono text-[11px]">
+              Top-down annotated reference · {printDiagram.summary.unitLabel} ·{" "}
+              {printDiagram.summary.partCount} parts · {printDiagram.summary.wireCount} wires
+            </figcaption>
+          </figure>
+        )}
+
+        <div className="space-y-2 rounded border border-black p-3 print:break-inside-avoid">
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em]">
+            Beginner Safety Summary
+          </p>
+          {printDiagram && printDiagram.summary.callouts.length > 0 ? (
+            <ul className="list-disc space-y-1 pl-4 text-xs">
+              {printDiagram.summary.callouts.map((c) => (
+                <li key={c.id}>
+                  <span className="font-semibold">{c.title}:</span> {c.body}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="list-disc space-y-1 pl-4 text-xs">
+              <li>
+                <span className="font-semibold">Soldering Iron Safety:</span> Set iron to 320–350°C (lead-free) or 300°C (leaded), use fume extraction and eye protection, and tin wire tips before joining.
+              </li>
+              <li>
+                <span className="font-semibold">Battery Polarity &amp; Unpowered Bench:</span> Keep batteries and USB-C unplugged during assembly. Verify red (+) and black (-) polarity on JST-PH plugs before mating.
+              </li>
+              <li>
+                <span className="font-semibold">Before First Power:</span> Check 3V3-to-GND continuity with a multimeter before connecting power or USB-C.
+              </li>
+            </ul>
+          )}
+        </div>
       </div>
 
       <div className="no-print flex flex-wrap items-center gap-2">
@@ -184,6 +253,13 @@ export function BuildSheetView({ project, store }: ViewProps) {
       {(actionError || wiring.writeError || wiring.error || partItems.error) && <ErrorLine>{actionError || wiring.writeError || wiring.error || partItems.error}</ErrorLine>}
 
       <Progress c={c} label="Whole sheet" />
+
+      <VirtualAssemblyStudio
+        projectId={project.id}
+        projectName={project.name}
+        focusRequest={focusRequest}
+        onCaptureKeyframe={handleCaptureKeyframe}
+      />
 
       <Section n="01" title="Soldering sequence" blurb="One step per wire, in the order set in the schematic. Mark a wire soldered, then tested.">
         <div className="no-print inline-flex rounded-md border border-hairline bg-subtle p-0.5" role="group" aria-label="Order of steps">

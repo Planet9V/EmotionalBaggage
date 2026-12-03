@@ -3,6 +3,7 @@ import { logEventIn, tx } from "@/lib/db";
 import { currentActor } from "@/lib/actor";
 import { body, HttpError, route } from "@/lib/api/route";
 import { lockConcept } from "@/lib/api/concepts";
+import { emitAssemblyReadyIfEligible } from "@/lib/assembly/server";
 import { STAGES } from "@/lib/menu";
 import { processFor } from "@/lib/process/definitions";
 import { gatePassed, stageLabel } from "@/lib/process/evaluate";
@@ -25,6 +26,7 @@ const indexOf = (key: string) => STAGES.findIndex((s) => s.key === key);
 export const POST = route(async (req: Request, { params }: Ctx) => {
   const { id } = await params;
   const b = await body(req, stageBody);
+  let advancedToPrototype = false;
   const out = await tx(async (c) => {
     const p = await lockConcept(c, id);
     // A stored stage the menu no longer has counts as the first stage.
@@ -62,6 +64,9 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
       );
     }
     await c.query("UPDATE projects SET stage=$2, updated_at=now() WHERE id=$1", [id, b.stage]);
+    if (from === "design" && b.stage === "prototype") {
+      advancedToPrototype = true;
+    }
     const how = g.overridden && !g.met ? "override" : "checks";
     await logEventIn(
       c,
@@ -72,5 +77,12 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     );
     return processResponse(c, id);
   });
+  if (advancedToPrototype) {
+    try {
+      await emitAssemblyReadyIfEligible(id, "stage.advanced");
+    } catch (err) {
+      console.error(`[stage] Non-blocking assembly.ready hook failed for ${id}:`, err);
+    }
+  }
   return NextResponse.json(out);
 });

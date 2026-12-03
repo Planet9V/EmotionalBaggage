@@ -81,6 +81,21 @@ services:
     build: ./slicer
     restart: unless-stopped
 
+  # Optional neural TTS server for Studio-grade narration & guided assembly videos.
+  # Spin up on demand: `docker compose --profile voice up -d kokoro`
+  kokoro:
+    profiles: ["voice"]
+    image: ${KOKORO_IMAGE:-ghcr.io/remsky/kokoro-fastapi-cpu:latest}
+    ports:
+      - "${KOKORO_BIND:-127.0.0.1}:${KOKORO_PORT:-8880}:8880"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8880/health', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    restart: unless-stopped
+
   web:
     build: .
     env_file:
@@ -95,6 +110,8 @@ services:
       PLANNER_URL: http://planner:8000
       # the compose slicer service; without the slicer profile the app reports it as not reachable and print jobs wait
       SLICER_URL: ${SLICER_URL:-http://slicer:8000}
+      # Optional local Kokoro OpenAI-compatible speech base URL when `--profile voice` is active.
+      KOKORO_URL: ${KOKORO_URL:-http://kokoro:8880/v1}
     # Published on this machine only by default. WEB_BIND=0.0.0.0 opens it to the network: change the demo / demo
     # password first (docs/guide/admin.md, "Opening it to the network").
     ports:

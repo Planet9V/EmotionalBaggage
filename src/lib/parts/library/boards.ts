@@ -74,6 +74,9 @@ export const BOARDS: Entry[] = [
         ],
         { pitch: 2.54, axis: "y", at: 7.62, reverse: true }
       ),
+      // Underside LiPo solder pads on the XIAO PCB back face (optional so 3V3-fed designs pass ERC cleanly).
+      { name: "BAT+", kind: "power_in", side: "bottom", optional: true, position: { x: -2.0, y: 2.5 } },
+      { name: "BAT-", kind: "ground", side: "bottom", optional: true, position: { x: 2.0, y: 2.5 } },
     ],
   },
   {

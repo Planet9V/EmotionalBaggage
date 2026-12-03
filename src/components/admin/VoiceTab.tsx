@@ -145,7 +145,7 @@ function VoiceForm({ saved }: { saved: VoiceSettings }) {
           <>
             {form.provider === "kokoro" ? (
             <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-              <Field id={id("baseUrl")} label="Address" required error={errors.baseUrl} hint="The Kokoro server's OpenAI-compatible base address; the app adds /audio/speech. For example http://host.docker.internal:8880/v1">
+              <Field id={id("baseUrl")} label="Address" required error={errors.baseUrl} hint="OpenAI-compatible base URL (the app appends /audio/speech). Local Compose command: docker compose --profile voice up -d kokoro -> http://kokoro:8880/v1">
                 <Input id={id("baseUrl")} spellCheck={false} value={form.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} {...describe(id("baseUrl"), { hint: true, error: errors.baseUrl })} />
               </Field>
               <Button type="button" variant="outline" size="sm" disabled={options.isPending || !canWrite} onClick={load}>
