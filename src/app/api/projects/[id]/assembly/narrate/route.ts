@@ -531,15 +531,24 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     totalDurationSec: timeline.totalDurationSec,
   };
 
+  const resolvedProvider =
+    resolvedTier === "tier1_admin_tts" && tier1Setup.configured
+      ? tier1Setup.settings.provider
+      : resolvedTier === "tier2_espeak"
+        ? "espeak"
+        : "browser";
+  const resolvedVoiceName =
+    resolvedTier === "tier1_admin_tts" && tier1Setup.configured
+      ? tier1Setup.settings.voice
+      : resolvedTier === "tier2_espeak"
+        ? "en"
+        : null;
+
   return NextResponse.json({
     ...manifest,
     audioTier: manifest.tier,
-    provider:
-      resolvedTier === "tier1_admin_tts" && tier1Setup.configured
-        ? tier1Setup.settings.provider
-        : resolvedTier === "tier2_espeak"
-          ? "espeak"
-          : "browser",
+    provider: resolvedProvider,
+    voice: resolvedVoiceName,
     timeline,
   });
 });

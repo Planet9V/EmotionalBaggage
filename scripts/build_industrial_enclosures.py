@@ -56,6 +56,39 @@ def _beveled_capsule(length_x: float, width_y: float, height_z: float, bevel: fl
     return m3d.Manifold.compose([lower, mid_lo, mid_hi, top]).hull()
 
 
+def _rounded_box_xy(
+    length_x: float, width_y: float, height_z: float, corner_r: float = 7.0, fn: int = 32
+) -> m3d.Manifold:
+    """Create a rounded-rectangle extrusion centered in XY with base at Z=0."""
+    r = max(0.5, min(corner_r, length_x * 0.45, width_y * 0.45))
+    sx = max(0.2, length_x * 0.5 - r)
+    sy = max(0.2, width_y * 0.5 - r)
+    corners = [
+        m3d.Manifold.cylinder(height_z, r, r, fn).translate([cx, cy, 0.0])
+        for cx in (-sx, sx)
+        for cy in (-sy, sy)
+    ]
+    return m3d.Manifold.compose(corners).hull()
+
+
+def _beveled_rounded_box(
+    length_x: float,
+    width_y: float,
+    height_z: float,
+    corner_r: float = 7.0,
+    bevel: float = 2.0,
+    fn: int = 32,
+) -> m3d.Manifold:
+    """Build a chamfered rounded-capsule shell centered in XY resting on Z=0."""
+    lower = _rounded_box_xy(length_x - bevel * 2.0, width_y - bevel * 2.0, 0.4, max(1.0, corner_r - bevel), fn)
+    mid_lo = _rounded_box_xy(length_x, width_y, 0.4, corner_r, fn).translate([0.0, 0.0, bevel])
+    mid_hi = _rounded_box_xy(length_x, width_y, 0.4, corner_r, fn).translate([0.0, 0.0, height_z - bevel - 0.4])
+    top = _rounded_box_xy(
+        length_x - bevel * 2.2, width_y - bevel * 2.2, 0.4, max(1.0, corner_r - bevel * 1.1), fn
+    ).translate([0.0, 0.0, height_z - 0.4])
+    return m3d.Manifold.compose([lower, mid_lo, mid_hi, top]).hull()
+
+
 def _beveled_cylinder(diameter: float, height_z: float, bevel: float = 2.2, fn: int = 72) -> m3d.Manifold:
     """Build a chamfered circular hockey-puck cylinder centered in XY resting on Z=0."""
     r = diameter * 0.5
@@ -253,28 +286,30 @@ def _render_studio_preview(
 def build_unit_a_carryon_pod(out_dir: Path) -> Dict[str, object]:
     """Generate Unit A Heritage Saddle Carry-On Pro Handle Pod (96 x 50 x 30 mm)."""
     L, W, H = 96.0, 50.0, 30.0
-    upper_body = _beveled_capsule(L, W, H, bevel=2.6, fn=56)
+    upper_body = _beveled_rounded_box(L, W, H, corner_r=7.0, bevel=2.0, fn=36)
 
-    # Interior cavity (20.5 mm vertical headroom so 40mm 3W speaker & XIAO ESP32S3 sit cleanly inside)
-    cavity = _beveled_capsule(88.0, 42.0, 20.5, bevel=1.5, fn=44).translate([0.0, 0.0, 6.2])
+    # Interior cavity (Z=2.5..27.5mm, 91.6 x 45.2mm) cleared for XIAO ESP32S3, 40mm 3W speaker,
+    # 1000mAh Li-Po, MAX98357A, LSM6DS3, FSR 408 strip, and 10kOhm divider with 0 collisions.
+    cavity = _beveled_rounded_box(91.6, 45.2, 25.0, corner_r=5.0, bevel=0.35, fn=36).translate([0.0, 0.0, 2.5])
 
-    # Concave telescoping-handle saddle along underside (R=14mm horizontal cylinder, crest z=5.5mm)
+    # Concave telescoping-handle saddle along underside (R=22mm horizontal cylinder, crest z=1.4mm
+    # leaving >=1.1mm floor wall beneath the Z=2.6mm PCB mounting plane).
     handle_cradle = (
-        m3d.Manifold.cylinder(L + 8.0, 14.0, 14.0, 48)
+        m3d.Manifold.cylinder(L + 8.0, 22.0, 22.0, 48)
         .rotate([0.0, 90.0, 0.0])
-        .translate([-(L * 0.5 + 4.0), 0.0, -8.5])
+        .translate([-(L * 0.5 + 4.0), 0.0, -20.6])
     )
     # Twin handle-wrap strap pass-through slots on both flanks
     strap_slot_l = m3d.Manifold.cube([22.0, 5.0, 4.2], center=True).translate([0.0, -21.5, 4.5])
     strap_slot_r = m3d.Manifold.cube([22.0, 5.0, 4.2], center=True).translate([0.0, 21.5, 4.5])
     # Underside FSR handle grip flex-ribbon exit slot
-    fsr_slot = m3d.Manifold.cube([16.0, 4.0, 6.0], center=True).translate([0.0, -13.0, 4.5])
+    fsr_slot = m3d.Manifold.cube([16.0, 4.0, 4.0], center=True).translate([0.0, -22.5, 4.5])
 
     # Flush-recessed USB-C port on +X end cap
     usbc_cut = m3d.Manifold.cube([10.0, 12.0, 6.0], center=True).translate([L * 0.5 - 2.0, 0.0, 13.0])
 
-    # Top radial 40 mm acoustic speaker grille through-holes over left deck (-15, 0)
-    grille_cuts = _speaker_lattice_holes(-15.0, 0.0, H - 5.0, H + 1.0, radius_mm=15.0)
+    # Top radial 40 mm acoustic speaker grille through-holes over left deck (-25, 0)
+    grille_cuts = _speaker_lattice_holes(-25.0, 0.0, H - 5.0, H + 1.0, radius_mm=15.0)
 
     # Top blind-debossed Heritage Oval Maker Crest over right deck (+20, 0)
     crest_oval = (
@@ -408,14 +443,34 @@ def build_unit_b_revd_heritage_tag(src_3mf: Path, out_dir: Path) -> Dict[str, ob
     combined.apply_translation([-(b[0][0] + b[1][0]) * 0.5, -(b[0][1] + b[1][1]) * 0.5, -b[0][2]])
     combined.fix_normals()
 
+    # Carve clean internal electronics cavity pockets so XIAO nRF52840 Sense, WT588F02B-8S,
+    # 20mm mylar speaker, 2x CR2032 holder, and braided cable anchor clear with 0 collisions
+    # while keeping outer Heritage Saddle Tag surfaces intact.
+    mf_tag = m3d.Manifold(
+        m3d.Mesh(
+            vert_properties=np.asarray(combined.vertices, dtype=np.float32),
+            tri_verts=np.asarray(combined.faces, dtype=np.uint32),
+        )
+    )
+    pockets = [
+        # Main MCU + Voice + Speaker upper bay (Z = 2.2 .. 10.6 mm)
+        m3d.Manifold.cube([50.0, 41.0, 8.4], center=True).translate([0.0, 10.5, 6.4]),
+        # Dual CR2032 coin-cell lower bay (Z = 4.2 .. 11.4 mm)
+        m3d.Manifold.cube([44.0, 24.0, 7.2], center=True).translate([0.0, -21.0, 7.8]),
+        # Steel cable loop anchor pocket (Z = 4.2 .. 11.0 mm)
+        m3d.Manifold.cube([13.2, 11.2, 6.8], center=True).translate([0.0, 38.0, 7.6]),
+    ]
+    mf_hollow = mf_tag - m3d.Manifold.batch_boolean(pockets, m3d.OpType.Add)
+    hollowed = _manifold_to_trimesh(mf_hollow)
+
     stl_path = out_dir / "revd_heritage_tag.stl"
-    combined.export(stl_path)
-    ext = (combined.bounds[1] - combined.bounds[0]).round(1).tolist()
+    hollowed.export(stl_path)
+    ext = (hollowed.bounds[1] - hollowed.bounds[0]).round(1).tolist()
     return {
         "stl": str(stl_path),
         "extents_mm": ext,
-        "tris": int(len(combined.faces)),
-        "watertight": bool(combined.is_watertight),
+        "tris": int(len(hollowed.faces)),
+        "watertight": bool(hollowed.is_watertight),
     }
 
 

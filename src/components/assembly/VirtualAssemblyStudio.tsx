@@ -21,6 +21,7 @@ import {
   SkipForward,
   Sparkles,
   Subtitles,
+  Tag,
   Video,
   Volume2,
   VolumeX,
@@ -48,7 +49,9 @@ import {
   selectVisibleSafetyCallout,
   shouldShowResistorBandBadge,
   shouldShowUndersideFlipInset,
+  type ActivePinOverlay,
 } from "./AssemblyVideoCompositor";
+import { LivePinCalloutOverlay } from "./LivePinCalloutOverlay";
 import {
   AssemblyRecordingAbortedError,
   recordAssemblyVideo,
@@ -65,6 +68,7 @@ import {
 import {
   buildTimedTimeline,
   stepAtTime,
+  type AssemblyPhase,
   type TimedTimeline,
 } from "@/lib/assembly/timing";
 import type {
@@ -146,7 +150,33 @@ interface ScriptApiResponse {
 interface NarrateApiResponse extends StepVoiceManifest {
   audioTier: VoiceAudioTier;
   provider: "kokoro" | "openrouter" | "espeak" | "browser";
+  voice?: string | null;
   timeline: TimedTimeline;
+}
+
+function arePinOverlaysEqual(
+  a: readonly ActivePinOverlay[],
+  b: readonly ActivePinOverlay[]
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      !right ||
+      left.id !== right.id ||
+      left.label !== right.label ||
+      left.role !== right.role ||
+      left.side !== right.side ||
+      left.visible !== right.visible ||
+      left.accentHex !== right.accentHex ||
+      Math.abs(left.screenX - right.screenX) >= 0.002 ||
+      Math.abs(left.screenY - right.screenY) >= 0.002
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function readPersistedExperience(): AssemblyExperienceLevel {
@@ -276,6 +306,12 @@ export function VirtualAssemblyStudio({
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const lastSpokenStepIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const liveNarrateAbortRef = useRef<AbortController | null>(null);
+  const narrateCacheKeyRef = useRef<string | null>(null);
+  const lastOverlaySyncRef = useRef<{ phase: AssemblyPhase; overlays: ActivePinOverlay[] }>({
+    phase: "focus",
+    overlays: [],
+  });
   const autoCapturedKeyRef = useRef<string>("");
   const lastHandledFocusNonceRef = useRef<number | null>(null);
 
@@ -301,9 +337,14 @@ export function VirtualAssemblyStudio({
 
   const [voiceManifest, setVoiceManifest] = useState<StepVoiceManifest | null>(null);
   const [narratedTimeline, setNarratedTimeline] = useState<TimedTimeline | null>(null);
+  const [liveVoiceLoading, setLiveVoiceLoading] = useState<boolean>(false);
+  const [replacePreviousVideo, setReplacePreviousVideo] = useState<boolean>(true);
 
   const [viewMode, setViewMode] = useState<EnclosureViewMode>("xray");
   const [cameraMode, setCameraMode] = useState<AssemblyCameraMode>("guided");
+  const [pinLabelsOn, setPinLabelsOn] = useState<boolean>(true);
+  const [liveOverlays, setLiveOverlays] = useState<ActivePinOverlay[]>([]);
+  const [livePhase, setLivePhase] = useState<AssemblyPhase>("focus");
   const [timeSec, setTimeSec] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -399,6 +440,7 @@ export function VirtualAssemblyStudio({
           );
           if (!active) return;
           setScript(res.script);
+          narrateCacheKeyRef.current = null;
           setVoiceManifest(null);
           setNarratedTimeline(null);
           if (polishWithAi) {
@@ -510,7 +552,13 @@ export function VirtualAssemblyStudio({
     }
   }, []);
 
-  useEffect(() => () => stopLiveSpeech(), [stopLiveSpeech]);
+  useEffect(
+    () => () => {
+      liveNarrateAbortRef.current?.abort();
+      stopLiveSpeech();
+    },
+    [stopLiveSpeech]
+  );
 
   // Speak active step when playing & unmuted (audio clip URL if narrated, else browser speechSynthesis)
   useEffect(() => {
@@ -621,15 +669,105 @@ export function VirtualAssemblyStudio({
     jumpToStepIndex(activeStepIndex, { autoplay: true });
   }, [activeStepIndex, jumpToStepIndex]);
 
-  const handleTogglePlay = useCallback(() => {
-    if (timeline.totalDurationSec <= 0) return;
-    setIsPlaying((prev) => {
-      if (!prev && timeSec >= timeline.totalDurationSec - 0.05) {
-        setTimeSec(0);
+  const handleTogglePlay = useCallback(async () => {
+    if (isPlaying || liveVoiceLoading) {
+      liveNarrateAbortRef.current?.abort();
+      liveNarrateAbortRef.current = null;
+      setLiveVoiceLoading(false);
+      setIsPlaying(false);
+      return;
+    }
+
+    if (timeline.totalDurationSec <= 0 || !activeUnit) return;
+    const restartFromZero = timeSec >= timeline.totalDurationSec - 0.05;
+    const cacheKey = `${activeUnit.unitId}:${experienceLevel}:${preferredVoiceTier}`;
+    const shouldFetchLiveVoice =
+      !muted &&
+      preferredVoiceTier !== "tier3_captions_chimes" &&
+      Boolean(readinessData && readinessData.voice.tier !== "tier3_captions_chimes") &&
+      (!voiceManifest || narrateCacheKeyRef.current !== cacheKey);
+
+    if (shouldFetchLiveVoice) {
+      const controller = new AbortController();
+      liveNarrateAbortRef.current?.abort();
+      liveNarrateAbortRef.current = controller;
+      setLiveVoiceLoading(true);
+      try {
+        const unitScript =
+          script &&
+          script.unitId === activeUnit.unitId &&
+          script.experienceLevel === experienceLevel
+            ? script
+            : undefined;
+        const narrateRes = await fetchAssemblyJson<NarrateApiResponse>(
+          `/api/projects/${encodeURIComponent(projectId)}/assembly/narrate`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              unitId: activeUnit.unitId,
+              experienceLevel,
+              ...(unitScript ? { script: unitScript } : {}),
+              preferredTier: preferredVoiceTier,
+            }),
+            signal: controller.signal,
+          }
+        );
+        if (controller.signal.aborted) return;
+        narrateCacheKeyRef.current = cacheKey;
+        setVoiceManifest(narrateRes);
+        setNarratedTimeline(narrateRes.timeline);
+        if (restartFromZero) {
+          setTimeSec(0);
+        } else if (activeStepIndex > 0) {
+          const oldStep = timeline.steps[activeStepIndex];
+          const newStep = narrateRes.timeline.steps[activeStepIndex];
+          if (oldStep && newStep && Math.abs(timeSec - oldStep.tStart) < 0.1) {
+            setTimeSec(newStep.tStart);
+          }
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        console.error(
+          "[VirtualAssemblyStudio] Live voice narration unavailable; falling back to browser speech:",
+          err
+        );
+        if (restartFromZero) {
+          setTimeSec(0);
+        }
+      } finally {
+        if (liveNarrateAbortRef.current === controller) {
+          liveNarrateAbortRef.current = null;
+        }
+        setLiveVoiceLoading(false);
       }
-      return !prev;
-    });
-  }, [timeSec, timeline.totalDurationSec]);
+      if (controller.signal.aborted) return;
+      lastSpokenStepIdRef.current = null;
+      setIsPlaying(true);
+      return;
+    }
+
+    if (restartFromZero) {
+      setTimeSec(0);
+    }
+    lastSpokenStepIdRef.current = null;
+    setIsPlaying(true);
+  }, [
+    activeStepIndex,
+    activeUnit,
+    experienceLevel,
+    isPlaying,
+    liveVoiceLoading,
+    muted,
+    preferredVoiceTier,
+    projectId,
+    readinessData,
+    script,
+    timeSec,
+    timeline.steps,
+    timeline.totalDurationSec,
+    voiceManifest,
+  ]);
 
   // Handle StepCard "Watch in 3D" external focus requests (guarded by nonce so manual unit tab switches never snap back)
   useEffect(() => {
@@ -770,7 +908,7 @@ export function VirtualAssemblyStudio({
 
       if (e.code === "Space") {
         e.preventDefault();
-        handleTogglePlay();
+        void handleTogglePlay();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         jumpToStepIndex(activeStepIndex - 1);
@@ -831,6 +969,9 @@ export function VirtualAssemblyStudio({
         }
       );
 
+      if (unit.unitId === activeUnit?.unitId) {
+        narrateCacheKeyRef.current = `${unit.unitId}:${experienceLevel}:${preferredVoiceTier}`;
+      }
       setVoiceManifest(narrateRes);
       setNarratedTimeline(narrateRes.timeline);
 
@@ -870,6 +1011,9 @@ export function VirtualAssemblyStudio({
       formData.append("designFingerprint", readinessData?.designFingerprint ?? unitScript.designFingerprint);
       formData.append("durationSec", String(recorded.durationSec));
       formData.append("voiceTier", recorded.audioTier);
+      formData.append("replacePrevious", String(replacePreviousVideo));
+      formData.append("voiceProvider", narrateRes.provider);
+      formData.append("voiceName", narrateRes.voice ?? readinessData?.voice.voice ?? "");
       formData.append(
         "manifest",
         JSON.stringify({
@@ -894,12 +1038,15 @@ export function VirtualAssemblyStudio({
       return uploaded.video;
     },
     [
+      activeUnit?.unitId,
       captionsOn,
       experienceLevel,
       polishWithAi,
       preferredVoiceTier,
       projectId,
       readinessData?.designFingerprint,
+      readinessData?.voice,
+      replacePreviousVideo,
     ]
   );
 
@@ -1167,6 +1314,8 @@ export function VirtualAssemblyStudio({
                         aria-selected={selected}
                         disabled={recordingBusy}
                         onClick={() => {
+                          liveNarrateAbortRef.current?.abort();
+                          setLiveVoiceLoading(false);
                           setPendingFocusStep(null);
                           setSelectedUnitId(u.unitId);
                           setTimeSec(0);
@@ -1221,7 +1370,14 @@ export function VirtualAssemblyStudio({
                     aria-label="Voice engine"
                     value={preferredVoiceTier}
                     disabled={recordingBusy}
-                    onChange={(e) => setPreferredVoiceTier(e.target.value as "auto" | VoiceAudioTier)}
+                    onChange={(e) => {
+                      liveNarrateAbortRef.current?.abort();
+                      setLiveVoiceLoading(false);
+                      narrateCacheKeyRef.current = null;
+                      setVoiceManifest(null);
+                      setNarratedTimeline(null);
+                      setPreferredVoiceTier(e.target.value as "auto" | VoiceAudioTier);
+                    }}
                     className="h-7 rounded border border-hairline bg-surface px-2 text-xs text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-dutchOrange"
                   >
                     <option value="auto">Auto ({voiceTierLabel(voice)})</option>
@@ -1246,6 +1402,17 @@ export function VirtualAssemblyStudio({
 
               {/* Generate Video CTA(s) */}
               <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-secondary">
+                  <input
+                    type="checkbox"
+                    checked={replacePreviousVideo}
+                    disabled={recordingBusy}
+                    onChange={(e) => setReplacePreviousVideo(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-hairline accent-dutchOrange"
+                  />
+                  <span>Replace previous video for this unit</span>
+                </label>
+
                 <Button
                   type="button"
                   size="sm"
@@ -1411,6 +1578,18 @@ export function VirtualAssemblyStudio({
                         </button>
                       </div>
 
+                      <Button
+                        type="button"
+                        variant={pinLabelsOn ? "outline" : "ghost"}
+                        size="xs"
+                        aria-pressed={pinLabelsOn}
+                        aria-label={pinLabelsOn ? "Hide pin labels" : "Show pin labels"}
+                        onClick={() => setPinLabelsOn((prev) => !prev)}
+                      >
+                        <Tag className="h-3.5 w-3.5" aria-hidden />
+                        Pin Labels
+                      </Button>
+
                       {onCaptureKeyframe && (
                         <Button
                           type="button"
@@ -1441,15 +1620,47 @@ export function VirtualAssemblyStudio({
                       onReady={handleStageReady}
                       onFrameRendered={(snap) => {
                         lastFrameRef.current = snap;
+                        const prev = lastOverlaySyncRef.current;
+                        if (
+                          prev.phase !== snap.phase ||
+                          !arePinOverlaysEqual(prev.overlays, snap.activePinOverlays)
+                        ) {
+                          lastOverlaySyncRef.current = {
+                            phase: snap.phase,
+                            overlays: snap.activePinOverlays,
+                          };
+                          setLivePhase(snap.phase);
+                          setLiveOverlays(snap.activePinOverlays);
+                        }
                       }}
                       className="h-full w-full"
                     />
 
+                    {/* Live 2D Pin Callout Leader Lines */}
+                    <LivePinCalloutOverlay
+                      overlays={liveOverlays}
+                      phase={livePhase}
+                      visible={pinLabelsOn}
+                    />
+
                     {/* Top HUD Overlay */}
                     <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-center justify-between gap-2">
-                      <span className="rounded-md bg-slate-950/80 px-2.5 py-1 font-mono text-[11px] font-medium text-white">
-                        {formatUnitTabLabel(activeUnit)} · Step {activeStepIndex + 1} / {Math.max(1, activeUnit.steps.length)}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-md bg-slate-950/80 px-2.5 py-1 font-mono text-[11px] font-medium text-white">
+                          {formatUnitTabLabel(activeUnit)} · Step {activeStepIndex + 1} / {Math.max(1, activeUnit.steps.length)}
+                        </span>
+                        {liveVoiceLoading && (
+                          <span
+                            role="status"
+                            className="inline-flex items-center gap-1.5 rounded-md bg-slate-950/90 px-2.5 py-1 font-mono text-[11px] text-amber-300 ring-1 ring-amber-400/40"
+                          >
+                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                            {voice.provider === "espeak" && preferredVoiceTier !== "tier1_admin_tts"
+                              ? "Loading offline voice…"
+                              : "Loading Kokoro voice…"}
+                          </span>
+                        )}
+                      </div>
                       <span className="rounded-md bg-slate-950/80 px-2.5 py-1 font-mono text-[11px] text-slate-200">
                         {formatTimecode(timeSec)} / {formatTimecode(timeline.totalDurationSec)}
                       </span>
@@ -1534,11 +1745,16 @@ export function VirtualAssemblyStudio({
                       <Button
                         type="button"
                         size="xs"
-                        onClick={handleTogglePlay}
+                        onClick={() => void handleTogglePlay()}
                         aria-label={isPlaying ? "Pause (Space)" : "Play (Space)"}
                         title={isPlaying ? "Pause (Space)" : "Play (Space)"}
                       >
-                        {isPlaying ? (
+                        {liveVoiceLoading ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                            Loading…
+                          </>
+                        ) : isPlaying ? (
                           <>
                             <Pause className="h-3.5 w-3.5" aria-hidden />
                             Pause
@@ -1810,6 +2026,7 @@ export function VirtualAssemblyStudio({
                 transcode={transcode}
                 unitLabels={unitLabels}
                 onTranscoded={() => void fetchReadiness()}
+                onDeleted={() => void fetchReadiness()}
               />
             </div>
           </div>

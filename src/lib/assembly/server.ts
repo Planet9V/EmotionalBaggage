@@ -37,6 +37,13 @@ export const MAX_ASSEMBLY_VIDEO_BYTES = 25 * 1024 * 1024;
 /** Room for multipart form boundaries and JSON metadata alongside a 25 MiB video upload. */
 export const ASSEMBLY_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 
+/** Supported narration providers persisted alongside saved assembly videos. */
+export const ASSEMBLY_VOICE_PROVIDERS = ["kokoro", "openrouter", "espeak", "browser"] as const;
+export type AssemblyVoiceProvider = (typeof ASSEMBLY_VOICE_PROVIDERS)[number];
+
+/** Maximum character length for a persisted voice identifier (e.g. `"af_heart"`). */
+export const MAX_ASSEMBLY_VOICE_NAME_LENGTH = 120;
+
 /** Saved assembly video metadata returned by readiness and video list/upload endpoints. */
 export interface SavedAssemblyVideo {
   fileId: number;
@@ -50,6 +57,8 @@ export interface SavedAssemblyVideo {
   designFingerprint: string | null;
   durationSec: number | null;
   voiceTier: VoiceAudioTier | null;
+  voiceProvider: AssemblyVoiceProvider | null;
+  voiceName: string | null;
   transcodedFromFileId: number | null;
   stale: boolean;
   videoUrl: string;
@@ -155,6 +164,35 @@ function parseVoiceTier(value: unknown): VoiceAudioTier | null {
   return null;
 }
 
+/**
+ * Normalizes an incoming voice provider string to one of `ASSEMBLY_VOICE_PROVIDERS`,
+ * returning `null` for missing or unrecognized values.
+ *
+ * @param value - Raw voice provider value from metadata or HTTP input.
+ * @returns Validated `AssemblyVoiceProvider` or `null`.
+ */
+export function parseVoiceProvider(value: unknown): AssemblyVoiceProvider | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    if ((ASSEMBLY_VOICE_PROVIDERS as readonly string[]).includes(trimmed)) {
+      return trimmed as AssemblyVoiceProvider;
+    }
+  }
+  return null;
+}
+
+/**
+ * Trims and bounds a voice identifier string (<= 120 chars), returning `null` when empty.
+ *
+ * @param value - Raw voice name from metadata or HTTP input.
+ * @returns Normalized voice name or `null`.
+ */
+export function parseVoiceName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().slice(0, MAX_ASSEMBLY_VOICE_NAME_LENGTH);
+  return trimmed || null;
+}
+
 function toPositiveIntOrNull(value: unknown): number | null {
   const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   return Number.isInteger(n) && n > 0 ? n : null;
@@ -189,6 +227,8 @@ export function shapeSavedAssemblyVideo(
   const durationSec = toPositiveNumberOrNull(meta.durationSec);
   const experienceLevel = parseExperienceLevel(meta.experienceLevel);
   const voiceTier = parseVoiceTier(meta.voiceTier);
+  const voiceProvider = parseVoiceProvider(meta.voiceProvider);
+  const voiceName = parseVoiceName(meta.voiceName);
   const createdAt =
     row.created_at instanceof Date
       ? row.created_at.toISOString()
@@ -206,6 +246,8 @@ export function shapeSavedAssemblyVideo(
     designFingerprint,
     durationSec,
     voiceTier,
+    voiceProvider,
+    voiceName,
     transcodedFromFileId,
     stale: !designFingerprint || designFingerprint !== currentFingerprint,
     videoUrl: `/api/files/${id}?inline=1`,
@@ -499,6 +541,8 @@ export async function upsertConceptAssemblyFileRow(
     manifestFileId: number | null;
     durationSec: number | null;
     voiceTier: VoiceAudioTier | null;
+    voiceProvider?: AssemblyVoiceProvider | null;
+    voiceName?: string | null;
     transcodedFromFileId?: number | null;
     addedBy: string;
   }
@@ -547,6 +591,8 @@ export async function upsertConceptAssemblyFileRow(
       manifestFileId: params.manifestFileId,
       durationSec: params.durationSec,
       voiceTier: params.voiceTier,
+      voiceProvider: params.voiceProvider ?? null,
+      voiceName: params.voiceName ?? null,
       transcodedFromFileId: params.transcodedFromFileId ?? null,
     },
     ...(versions.length > 0 ? { versions } : {}),
@@ -566,6 +612,80 @@ export async function upsertConceptAssemblyFileRow(
       [params.projectId, SOURCES_STORE, params.fileName, body, JSON.stringify(rowData)]
     );
   }
+}
+
+/**
+ * Atomically deletes `assembly-video` files, their unshared `assembly-manifest` files,
+ * and matching `concept/files` rows inside an active PostgreSQL transaction.
+ *
+ * @param c - Active PostgreSQL transaction client.
+ * @param projectId - Shipwright concept ID owning the files.
+ * @param targets - Video rows (`{ fileId, manifestFileId }`) to delete.
+ * @returns Lists of deleted video file IDs and deleted manifest file IDs.
+ */
+export async function deleteAssemblyVideoRecords(
+  c: PoolClient,
+  projectId: string,
+  targets: Array<{ fileId: number; manifestFileId: number | null }>
+): Promise<{ deletedFileIds: number[]; deletedManifestFileIds: number[] }> {
+  const videoIds = [
+    ...new Set(targets.map((t) => t.fileId).filter((id) => Number.isInteger(id) && id > 0)),
+  ];
+  if (!videoIds.length) {
+    return { deletedFileIds: [], deletedManifestFileIds: [] };
+  }
+
+  await c.query(
+    `DELETE FROM files
+      WHERE project_id = $1
+        AND kind = 'assembly-video'
+        AND id = ANY($2::bigint[])`,
+    [projectId, videoIds]
+  );
+
+  const candidateManifestIds = [
+    ...new Set(
+      targets
+        .map((t) => t.manifestFileId)
+        .filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
+    ),
+  ];
+
+  let deletedManifestFileIds: number[] = [];
+  if (candidateManifestIds.length > 0) {
+    const mRes = await c.query<{ id: string | number }>(
+      `DELETE FROM files
+        WHERE project_id = $1
+          AND kind = 'assembly-manifest'
+          AND id = ANY($2::bigint[])
+          AND NOT EXISTS (
+            SELECT 1 FROM files v
+             WHERE v.project_id = $1
+               AND v.kind = 'assembly-video'
+               AND v.meta->>'manifestFileId' = files.id::text
+          )
+        RETURNING id`,
+      [projectId, candidateManifestIds]
+    );
+    deletedManifestFileIds = (mRes.rows ?? []).map((r) => Number(r.id));
+  }
+
+  const allDeletedFileIds = [...new Set([...videoIds, ...deletedManifestFileIds])];
+  await c.query(
+    `DELETE FROM items
+      WHERE project_id = $1
+        AND section = $2
+        AND CASE
+              WHEN data->>'fileId' ~ '^[0-9]+$' THEN (data->>'fileId')::int
+              ELSE NULL
+            END = ANY($3::int[])`,
+    [projectId, SOURCES_STORE, allDeletedFileIds]
+  );
+
+  return {
+    deletedFileIds: videoIds,
+    deletedManifestFileIds,
+  };
 }
 
 /**

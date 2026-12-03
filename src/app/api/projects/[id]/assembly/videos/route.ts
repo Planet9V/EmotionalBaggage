@@ -4,10 +4,16 @@ import { currentActor } from "@/lib/actor";
 import { HttpError, requireProject, route } from "@/lib/api/route";
 import {
   ASSEMBLY_MULTIPART_OVERHEAD_BYTES,
+  ASSEMBLY_VOICE_PROVIDERS,
+  deleteAssemblyVideoRecords,
   loadProjectAssemblyContext,
   MAX_ASSEMBLY_VIDEO_BYTES,
+  MAX_ASSEMBLY_VOICE_NAME_LENGTH,
+  parseVoiceName,
+  parseVoiceProvider,
   shapeSavedAssemblyVideo,
   upsertConceptAssemblyFileRow,
+  type AssemblyVoiceProvider,
 } from "@/lib/assembly/server";
 import {
   assemblyExperienceLevelSchema,
@@ -33,6 +39,9 @@ const jsonUploadSchema = z.object({
   designFingerprint: z.string().trim().min(8).max(128).optional(),
   durationSec: z.number().finite().positive().optional(),
   voiceTier: z.enum(VOICE_AUDIO_TIERS).optional(),
+  voiceProvider: z.enum(ASSEMBLY_VOICE_PROVIDERS).optional().nullable(),
+  voiceName: z.string().trim().max(MAX_ASSEMBLY_VOICE_NAME_LENGTH).optional().nullable(),
+  replacePrevious: z.union([z.boolean(), z.enum(["true", "false"])]).optional(),
 });
 
 type InsertedFileRow = {
@@ -75,6 +84,15 @@ function parseVoiceTier(raw: unknown): VoiceAudioTier | null {
     return raw as VoiceAudioTier;
   }
   return null;
+}
+
+function parseReplacePrevious(raw: unknown): boolean {
+  return raw === true || (typeof raw === "string" && raw.trim().toLowerCase() === "true");
+}
+
+function toPositiveIntOrNull(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 /**
@@ -127,6 +145,9 @@ export const POST = route(
     let designFingerprint: string | null = null;
     let durationSec: number | null = null;
     let voiceTier: VoiceAudioTier | null = null;
+    let voiceProvider: AssemblyVoiceProvider | null = null;
+    let voiceName: string | null = null;
+    let replacePrevious = false;
     let manifestJson: string | null = null;
 
     if (contentType.includes("multipart/form-data")) {
@@ -156,6 +177,9 @@ export const POST = route(
       designFingerprint = fp || null;
       durationSec = parseOptionalNumber(form.get("durationSec"));
       voiceTier = parseVoiceTier(form.get("voiceTier"));
+      voiceProvider = parseVoiceProvider(form.get("voiceProvider"));
+      voiceName = parseVoiceName(form.get("voiceName"));
+      replacePrevious = parseReplacePrevious(form.get("replacePrevious"));
       const explicitName = String(form.get("name") ?? "").trim();
       fileName = sanitizeVideoFileName(
         explicitName || rawFile.name,
@@ -199,6 +223,9 @@ export const POST = route(
       designFingerprint = parsed.designFingerprint ?? null;
       durationSec = parsed.durationSec ?? null;
       voiceTier = parsed.voiceTier ?? null;
+      voiceProvider = parseVoiceProvider(parsed.voiceProvider);
+      voiceName = parseVoiceName(parsed.voiceName);
+      replacePrevious = parseReplacePrevious(parsed.replacePrevious);
       fileName = sanitizeVideoFileName(
         parsed.name ?? "",
         defaultVideoName(unitId, experienceLevel, videoMime)
@@ -228,6 +255,29 @@ export const POST = route(
     const actor = currentActor();
 
     const stored = await tx(async (c) => {
+      let replacedFileIds: number[] = [];
+      if (replacePrevious) {
+        const prevRes = await c.query<{ id: string | number; meta: Record<string, unknown> | null }>(
+          `SELECT id, meta
+             FROM files
+            WHERE project_id = $1
+              AND kind = 'assembly-video'
+              AND meta->>'unitId' = $2`,
+          [id, unitId]
+        );
+        if (prevRes.rows.length > 0) {
+          const targets = prevRes.rows.map((row) => {
+            const metaObj = row.meta && typeof row.meta === "object" ? row.meta : {};
+            return {
+              fileId: Number(row.id),
+              manifestFileId: toPositiveIntOrNull(metaObj.manifestFileId),
+            };
+          });
+          const deleted = await deleteAssemblyVideoRecords(c, id, targets);
+          replacedFileIds = deleted.deletedFileIds;
+        }
+      }
+
       let manifestFileId: number | null = null;
       if (manifestJson) {
         const manifestBuf = Buffer.from(manifestJson, "utf8");
@@ -264,6 +314,8 @@ export const POST = route(
         designFingerprint,
         durationSec,
         voiceTier,
+        voiceProvider,
+        voiceName,
         manifestFileId,
         transcodedFromFileId: null,
       };
@@ -290,6 +342,8 @@ export const POST = route(
         manifestFileId,
         durationSec,
         voiceTier,
+        voiceProvider,
+        voiceName,
         addedBy: actor,
       });
 
@@ -306,6 +360,9 @@ export const POST = route(
           designFingerprint,
           durationSec,
           voiceTier,
+          voiceProvider,
+          voiceName,
+          ...(replacedFileIds.length > 0 ? { replacedFileIds } : {}),
           size: videoBytes.length,
           mime: videoMime,
           sha256: videoSha,

@@ -9,6 +9,7 @@ import {
   Film,
   Loader2,
   RefreshCw,
+  Trash2,
   Video,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +39,8 @@ export interface SavedAssemblyVideoClient {
   designFingerprint: string | null;
   durationSec: number | null;
   voiceTier: VoiceAudioTier | null;
+  voiceProvider?: "kokoro" | "openrouter" | "espeak" | "browser" | null;
+  voiceName?: string | null;
   transcodedFromFileId: number | null;
   stale: boolean;
   videoUrl: string;
@@ -174,6 +177,34 @@ export function voiceTierLabel(
 }
 
 /**
+ * Formats the voice engine & voice name badge for a saved assembly video card
+ * (e.g. `"Kokoro · af_heart"`, `"OpenRouter · alloy"`, or falls back to `voiceTierLabel`).
+ *
+ * @param video - Saved video metadata containing optional `voiceProvider`, `voiceName`, and `voiceTier`.
+ * @returns Human-readable voice badge label.
+ */
+export function formatSavedVideoVoiceBadge(
+  video: Pick<SavedAssemblyVideoClient, "voiceProvider" | "voiceName" | "voiceTier">
+): string {
+  const provider = video.voiceProvider;
+  const voiceName = video.voiceName?.trim();
+
+  if (provider === "kokoro") {
+    return voiceName ? `Kokoro · ${voiceName}` : "Local Kokoro";
+  }
+  if (provider === "openrouter") {
+    return voiceName ? `OpenRouter · ${voiceName}` : "OpenRouter TTS";
+  }
+  if (provider === "espeak") {
+    return voiceName ? `espeak-ng · ${voiceName}` : "Offline espeak-ng";
+  }
+  if (provider === "browser") {
+    return "Browser Speech + Captions";
+  }
+  return voiceTierLabel(video.voiceTier);
+}
+
+/**
  * Maps an `AssemblyReadiness.state` value to its badge tone and label.
  *
  * @param state - Readiness state enum.
@@ -196,6 +227,8 @@ export interface SavedAssemblyVideosGalleryProps {
   unitLabels?: Record<string, string>;
   /** Called after a successful `.webm -> .mp4` transcode so parent state can refresh. */
   onTranscoded?: (newVideo: SavedAssemblyVideoClient) => void;
+  /** Called after a saved video is deleted so parent state can refresh. */
+  onDeleted?: (deletedFileId: number) => void;
   /** Compact visual mode for banners. */
   compact?: boolean;
 }
@@ -213,17 +246,20 @@ export function SavedAssemblyVideosGallery({
   transcode,
   unitLabels,
   onTranscoded,
+  onDeleted,
   compact = false,
 }: SavedAssemblyVideosGalleryProps): React.JSX.Element {
   const [transcodingId, setTranscodingId] = useState<number | null>(null);
-  const [transcodeError, setTranscodeError] = useState<string | null>(null);
-  const [transcodeNotice, setTranscodeNotice] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const handleTranscode = useCallback(
     async (video: SavedAssemblyVideoClient) => {
       setTranscodingId(video.fileId);
-      setTranscodeError(null);
-      setTranscodeNotice(null);
+      setActionError(null);
+      setActionNotice(null);
       try {
         const res = await fetchAssemblyJson<{
           video: SavedAssemblyVideoClient;
@@ -232,7 +268,7 @@ export function SavedAssemblyVideosGallery({
           `/api/projects/${encodeURIComponent(projectId)}/assembly/videos/${video.fileId}/transcode`,
           { method: "POST" }
         );
-        setTranscodeNotice(
+        setActionNotice(
           res.alreadyMp4
             ? `${video.name} is already MP4.`
             : `Converted ${video.name} to ${res.video.name}.`
@@ -240,12 +276,35 @@ export function SavedAssemblyVideosGallery({
         onTranscoded?.(res.video);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to transcode video to MP4.";
-        setTranscodeError(msg);
+        setActionError(msg);
       } finally {
         setTranscodingId(null);
       }
     },
     [onTranscoded, projectId]
+  );
+
+  const handleDelete = useCallback(
+    async (video: SavedAssemblyVideoClient) => {
+      setDeletingId(video.fileId);
+      setActionError(null);
+      setActionNotice(null);
+      try {
+        await fetchAssemblyJson<{ ok: boolean }>(
+          `/api/projects/${encodeURIComponent(projectId)}/assembly/videos/${video.fileId}`,
+          { method: "DELETE" }
+        );
+        setConfirmDeleteId(null);
+        setActionNotice(`Deleted ${video.name}.`);
+        onDeleted?.(video.fileId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to delete assembly video.";
+        setActionError(msg);
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [onDeleted, projectId]
   );
 
   if (videos.length === 0) {
@@ -258,21 +317,23 @@ export function SavedAssemblyVideosGallery({
 
   return (
     <div className="space-y-3">
-      {transcodeNotice && (
+      {actionNotice && (
         <p
           role="status"
           className="rounded-md border border-hairline bg-success-soft px-3 py-2 text-xs text-success"
         >
-          {transcodeNotice}
+          {actionNotice}
         </p>
       )}
-      {transcodeError && <ErrorLine>{transcodeError}</ErrorLine>}
+      {actionError && <ErrorLine>{actionError}</ErrorLine>}
 
       <div className={compact ? "grid gap-3 md:grid-cols-2" : "grid gap-4 lg:grid-cols-2"}>
         {videos.map((video) => {
           const isWebm = video.mime.toLowerCase().startsWith("video/webm");
           const isMp4 = video.mime.toLowerCase().startsWith("video/mp4");
           const isTranscoding = transcodingId === video.fileId;
+          const isDeleting = deletingId === video.fileId;
+          const isConfirmingDelete = confirmDeleteId === video.fileId;
           const unitLabel = unitLabels?.[video.unitId] || (video.unitId === "main" ? "Main Unit" : `Unit ${video.unitId}`);
           const transcodeDisabledReason =
             transcode.reason ||
@@ -299,9 +360,9 @@ export function SavedAssemblyVideosGallery({
                     <Badge variant="outline" className="text-[10px]">
                       {isMp4 ? "MP4" : isWebm ? "WebM" : video.mime}
                     </Badge>
-                    {video.voiceTier && (
+                    {(video.voiceTier || video.voiceProvider) && (
                       <Badge variant="outline" className="text-[10px]">
-                        {voiceTierLabel(video.voiceTier)}
+                        {formatSavedVideoVoiceBadge(video)}
                       </Badge>
                     )}
                     {video.stale && (
@@ -341,7 +402,7 @@ export function SavedAssemblyVideosGallery({
                       type="button"
                       variant="outline"
                       size="xs"
-                      disabled={!transcode.available || isTranscoding}
+                      disabled={!transcode.available || isTranscoding || isDeleting}
                       title={!transcode.available ? transcodeDisabledReason : "Convert WebM to H.264/AAC MP4"}
                       onClick={() => void handleTranscode(video)}
                     >
@@ -352,6 +413,51 @@ export function SavedAssemblyVideosGallery({
                       )}
                       {isTranscoding ? "Converting…" : "Convert .webm → .mp4"}
                     </Button>
+                  )}
+
+                  {!isConfirmingDelete ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      disabled={isDeleting || isTranscoding}
+                      aria-label={`Delete ${video.name}`}
+                      onClick={() => {
+                        setActionError(null);
+                        setConfirmDeleteId(video.fileId);
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                      Delete
+                    </Button>
+                  ) : (
+                    <div className="inline-flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="xs"
+                        disabled={isDeleting}
+                        aria-label={`Confirm Delete ${video.name}`}
+                        onClick={() => void handleDelete(video)}
+                      >
+                        {isDeleting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                        )}
+                        {isDeleting ? "Deleting…" : "Confirm Delete"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={isDeleting}
+                        aria-label={`Cancel delete ${video.name}`}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
                   )}
                 </div>
 
@@ -482,6 +588,7 @@ export function SavedAssemblyVideosBanner({
           transcode={data.transcode}
           unitLabels={unitLabels}
           onTranscoded={() => void load()}
+          onDeleted={() => void load()}
           compact
         />
       ) : (

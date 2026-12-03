@@ -3,24 +3,63 @@ import React, { forwardRef, useEffect, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RESISTOR_10K_BANDS } from "@/lib/assembly/hardwareFootprints";
+import { stepAtTime, type TimedTimeline } from "@/lib/assembly/timing";
 import type {
   AssemblyPlan,
   AssemblyReadiness,
   AssemblyScript,
   AssemblyUnitPlan,
 } from "@/lib/assembly/types";
+import type { AssemblyFrameSnapshot } from "./AssemblyVideoCanvas";
+import type { ActivePinOverlay } from "./AssemblyVideoCompositor";
 import type { AssemblyReadinessPayload, SavedAssemblyVideoClient } from "./SavedAssemblyVideosBanner";
 
 const mockRecordAssemblyVideo = vi.fn();
+
+function buildMockPinOverlays(unit: AssemblyUnitPlan, stepIndex: number): ActivePinOverlay[] {
+  const step = unit.steps[stepIndex];
+  if (!step) return [];
+  if (step.kind === "wire_solder" || step.kind === "wire_connect") {
+    return [
+      {
+        id: 1,
+        ref: step.fromRef,
+        pin: step.fromPin,
+        label: `${step.fromRef}.${step.fromPin}`,
+        role: "from",
+        side: step.fromPadSide,
+        screenX: 0.35,
+        screenY: 0.45,
+        accentHex: "#22d3ee",
+        visible: true,
+      },
+      {
+        id: 2,
+        ref: step.toRef,
+        pin: step.toPin,
+        label: `${step.toRef}.${step.toPin}`,
+        role: "to",
+        side: step.toPadSide,
+        screenX: 0.65,
+        screenY: 0.55,
+        accentHex: "#f59e0b",
+        visible: true,
+      },
+    ];
+  }
+  return [];
+}
 
 vi.mock("./AssemblyVideoCanvas", () => {
   const MockCanvas = forwardRef(function MockAssemblyVideoCanvas(
     props: {
       unit: AssemblyUnitPlan;
+      timeline?: TimedTimeline;
       timeSec: number;
       viewMode?: string;
       cameraMode?: string;
       onReady?: () => void;
+      onFrameRendered?: (snapshot: AssemblyFrameSnapshot) => void;
     },
     ref: React.Ref<unknown>
   ) {
@@ -31,7 +70,7 @@ vi.mock("./AssemblyVideoCanvas", () => {
         step: props.unit.steps[0],
         u: 0.5,
         phase: "trace",
-        activePinOverlays: [],
+        activePinOverlays: buildMockPinOverlays(props.unit, 0),
       }),
       getWebGLCanvas: () => null,
       projectWorldToScreen: () => ({ x: 0.5, y: 0.5, visible: true }),
@@ -43,6 +82,22 @@ vi.mock("./AssemblyVideoCanvas", () => {
       props.onReady?.();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    useEffect(() => {
+      const snap = props.timeline ? stepAtTime(props.timeline, props.timeSec) : null;
+      const stepIndex = snap?.stepIndex ?? 0;
+      const step = props.unit.steps[stepIndex] ?? props.unit.steps[0];
+      if (!step) return;
+      props.onFrameRendered?.({
+        timeSec: props.timeSec,
+        stepIndex,
+        step,
+        u: snap?.phase.u ?? 0.5,
+        phase: snap?.phase.phase ?? "trace",
+        activePinOverlays: buildMockPinOverlays(props.unit, stepIndex),
+      });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [props.timeSec, props.timeline, props.unit]);
 
     return (
       <div
@@ -98,7 +153,10 @@ vi.mock("@/components/buildsheet/StatusControl", () => ({
 }));
 
 import { VirtualAssemblyStudio } from "./VirtualAssemblyStudio";
-import { SavedAssemblyVideosBanner } from "./SavedAssemblyVideosBanner";
+import {
+  formatSavedVideoVoiceBadge,
+  SavedAssemblyVideosBanner,
+} from "./SavedAssemblyVideosBanner";
 import { StepCard } from "@/components/buildsheet/StepCard";
 
 const FP = "a".repeat(64);
@@ -499,9 +557,10 @@ function makeReadinessPayload(
 
 function mockFetchRoutes(payload: AssemblyReadinessPayload, extra?: {
   onScript?: (body: Record<string, unknown>) => void;
-  onNarrate?: (body: Record<string, unknown>) => void;
-  onUpload?: () => void;
+  onNarrate?: (body: Record<string, unknown>) => unknown;
+  onUpload?: (formData: FormData | null) => void;
   onTranscode?: (url: string) => void;
+  onDelete?: (url: string) => void;
 }) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -531,7 +590,7 @@ function mockFetchRoutes(payload: AssemblyReadinessPayload, extra?: {
 
     if (url.includes("/assembly/narrate")) {
       const parsed = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-      extra?.onNarrate?.(parsed);
+      await extra?.onNarrate?.(parsed);
       const unitId = String(parsed.unitId || "A");
       const level = (parsed.experienceLevel as "beginner" | "standard" | "quick") || "beginner";
       const unit = payload.plan.units.find((u) => u.unitId === unitId) ?? payload.plan.units[0]!;
@@ -543,7 +602,8 @@ function mockFetchRoutes(payload: AssemblyReadinessPayload, extra?: {
           designFingerprint: FP,
           tier: "tier1_admin_tts",
           audioTier: "tier1_admin_tts",
-          provider: "kokoro",
+          provider: payload.voice.provider,
+          voice: payload.voice.voice ?? "af_bella",
           clips: unit.steps.map((s) => ({
             stepId: s.id,
             contentHash: FP,
@@ -589,8 +649,16 @@ function mockFetchRoutes(payload: AssemblyReadinessPayload, extra?: {
       );
     }
 
+    if (url.includes("/assembly/videos/") && init?.method === "DELETE") {
+      extra?.onDelete?.(url);
+      return new Response(
+        JSON.stringify({ ok: true, deletedFileId: 501, deletedManifestFileId: 502 }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
     if (url.includes("/assembly/videos") && init?.method === "POST") {
-      extra?.onUpload?.();
+      extra?.onUpload?.(init.body instanceof FormData ? init.body : null);
       return new Response(
         JSON.stringify({
           video: makeSavedVideo({
@@ -619,6 +687,7 @@ describe("VirtualAssemblyStudio & Phase 4 UI", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("renders nothing cleanly when concept is not applicable (e.g. printed part)", async () => {
@@ -748,12 +817,14 @@ describe("VirtualAssemblyStudio & Phase 4 UI", () => {
     const payload = makeReadinessPayload();
     const narrateCalls: Array<Record<string, unknown>> = [];
     let uploadCalled = false;
+    let uploadedFormData: FormData | null = null;
     let transcodeUrl = "";
 
     mockFetchRoutes(payload, {
       onNarrate: (b) => narrateCalls.push(b),
-      onUpload: () => {
+      onUpload: (fd) => {
         uploadCalled = true;
+        uploadedFormData = fd;
       },
       onTranscode: (u) => {
         transcodeUrl = u;
@@ -808,6 +879,10 @@ describe("VirtualAssemblyStudio & Phase 4 UI", () => {
       expect(mockRecordAssemblyVideo).toHaveBeenCalledTimes(1);
       expect(uploadCalled).toBe(true);
     });
+    expect(uploadedFormData).not.toBeNull();
+    expect(uploadedFormData!.get("replacePrevious")).toBe("true");
+    expect(uploadedFormData!.get("voiceProvider")).toBe("kokoro");
+    expect(uploadedFormData!.get("voiceName")).toBe("af_bella");
     expect(await screen.findByText(/Saved assembly video:/i)).toBeTruthy();
 
     // Saved video player uses Range inline URL & Convert button invokes transcode endpoint
@@ -942,5 +1017,141 @@ describe("VirtualAssemblyStudio & Phase 4 UI", () => {
     const watchBtn = screen.getByRole("button", { name: /Watch step 1/i });
     fireEvent.click(watchBtn);
     expect(onWatchStep).toHaveBeenCalledWith("101");
+  });
+
+  it("fetches live Kokoro narration on Play and plays cached MP3 clips instead of speechSynthesis", async () => {
+    const payload = makeReadinessPayload({
+      voice: {
+        provider: "kokoro",
+        tier: "tier1_admin_tts",
+        configured: true,
+        model: "kokoro",
+        voice: "af_heart",
+      },
+    });
+
+    const audioPlaySpy = vi.fn().mockResolvedValue(undefined);
+    const audioUrls: string[] = [];
+    class MockAudio {
+      playbackRate = 1;
+      pause = vi.fn();
+      play = audioPlaySpy;
+      constructor(src: string) {
+        audioUrls.push(src);
+      }
+    }
+    vi.stubGlobal("Audio", MockAudio);
+
+    const speakSpy = vi.fn();
+    vi.stubGlobal("speechSynthesis", {
+      speak: speakSpy,
+      cancel: vi.fn(),
+    });
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      class MockUtterance {
+        rate = 1;
+        text: string;
+        constructor(text: string) {
+          this.text = text;
+        }
+      }
+    );
+
+    let resolveNarrate!: () => void;
+    const narrateGate = new Promise<void>((resolve) => {
+      resolveNarrate = resolve;
+    });
+    const narrateCalls: Array<Record<string, unknown>> = [];
+    mockFetchRoutes(payload, {
+      onNarrate: (body) => {
+        narrateCalls.push(body);
+        return narrateGate;
+      },
+    });
+
+    render(<VirtualAssemblyStudio projectId="baggage-claims" />);
+    await screen.findByText("Ready");
+    await screen.findByText(/\[beginner\] Welcome to Unit A assembly\./i);
+
+    // Trigger live playback -> shows "Loading Kokoro voice…" pill while POST /assembly/narrate is in flight
+    fireEvent.click(screen.getByRole("button", { name: /Play \(Space\)/i }));
+    expect(await screen.findByText("Loading Kokoro voice…")).toBeTruthy();
+    expect(narrateCalls).toHaveLength(1);
+
+    resolveNarrate();
+
+    await waitFor(() => {
+      expect(screen.queryByText("Loading Kokoro voice…")).toBeNull();
+      expect(audioUrls).toContain("/api/files/701?inline=1");
+      expect(audioPlaySpy).toHaveBeenCalled();
+    });
+    expect(speakSpy).not.toHaveBeenCalled();
+  });
+
+  it("renders saved video voice badge and executes two-step Confirm Delete via DELETE API", async () => {
+    const payload = makeReadinessPayload({
+      savedVideos: [
+        makeSavedVideo({
+          voiceProvider: "kokoro",
+          voiceName: "af_heart",
+        }),
+      ],
+    });
+    const deleteUrls: string[] = [];
+    mockFetchRoutes(payload, {
+      onDelete: (url) => deleteUrls.push(url),
+    });
+
+    expect(
+      formatSavedVideoVoiceBadge({
+        voiceProvider: "openrouter",
+        voiceName: "alloy",
+        voiceTier: "tier1_admin_tts",
+      })
+    ).toBe("OpenRouter · alloy");
+
+    render(<VirtualAssemblyStudio projectId="baggage-claims" />);
+    await screen.findByText("Ready");
+    expect(screen.getByText("Kokoro · af_heart")).toBeTruthy();
+
+    // First click switches to two-step Confirm Delete without calling DELETE yet
+    fireEvent.click(screen.getByRole("button", { name: /Delete baggage-claims-a-beginner\.webm/i }));
+    expect(deleteUrls).toHaveLength(0);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Confirm Delete baggage-claims-a-beginner\.webm/i })
+    );
+    await waitFor(() => {
+      expect(deleteUrls).toHaveLength(1);
+      expect(deleteUrls[0]).toContain("/api/projects/baggage-claims/assembly/videos/501");
+    });
+  });
+
+  it("displays LivePinCalloutOverlay FROM/TO pills on wire steps and toggles via Pin Labels", async () => {
+    const payload = makeReadinessPayload();
+    mockFetchRoutes(payload);
+
+    render(<VirtualAssemblyStudio projectId="baggage-claims" />);
+    await screen.findByText("Ready");
+
+    // Step 1 (prep) has no wire pin overlays
+    expect(screen.queryByTestId("live-pin-callout-overlay")).toBeNull();
+
+    // Advance to Step 2 (wire_solder with underside BAT+ pad)
+    fireEvent.click(screen.getByRole("button", { name: /Next step/i }));
+    expect(await screen.findByTestId("live-pin-callout-overlay")).toBeTruthy();
+    expect(screen.getByText("FROM · A-U1.BAT+")).toBeTruthy();
+    expect(screen.getByText("TO · A-BT1.POS")).toBeTruthy();
+    expect(screen.getByText("UNDERSIDE PAD")).toBeTruthy();
+
+    // Toggle Pin Labels off -> overlay hides cleanly
+    fireEvent.click(screen.getByRole("button", { name: /Pin labels/i }));
+    expect(screen.queryByTestId("live-pin-callout-overlay")).toBeNull();
+
+    // Toggle Pin Labels back on -> overlay reappears
+    fireEvent.click(screen.getByRole("button", { name: /Pin labels/i }));
+    expect(screen.getByTestId("live-pin-callout-overlay")).toBeTruthy();
+    expect(screen.getByText("FROM · A-U1.BAT+")).toBeTruthy();
   });
 });

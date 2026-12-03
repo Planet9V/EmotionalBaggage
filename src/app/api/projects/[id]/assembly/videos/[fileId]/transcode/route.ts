@@ -3,6 +3,8 @@ import { currentActor } from "@/lib/actor";
 import { HttpError, notFound, recordId, requireProject, route } from "@/lib/api/route";
 import {
   MAX_ASSEMBLY_VIDEO_BYTES,
+  parseVoiceName,
+  parseVoiceProvider,
   shapeSavedAssemblyVideo,
   upsertConceptAssemblyFileRow,
 } from "@/lib/assembly/server";
@@ -169,6 +171,8 @@ export const POST = route(async (_req: Request, { params }: Ctx) => {
       : "main";
   const experienceLevel = parseExperienceLevel(sourceMeta.experienceLevel);
   const voiceTier = parseVoiceTier(sourceMeta.voiceTier);
+  const voiceProvider = parseVoiceProvider(sourceMeta.voiceProvider);
+  const voiceName = parseVoiceName(sourceMeta.voiceName);
   const manifestFileId =
     typeof sourceMeta.manifestFileId === "number" && Number.isInteger(sourceMeta.manifestFileId)
       ? sourceMeta.manifestFileId
@@ -186,6 +190,8 @@ export const POST = route(async (_req: Request, { params }: Ctx) => {
     manifestFileId,
     durationSec,
     voiceTier,
+    voiceProvider,
+    voiceName,
     transcodedFromFileId: fileId,
     format: "mp4",
   };
@@ -213,6 +219,8 @@ export const POST = route(async (_req: Request, { params }: Ctx) => {
       manifestFileId,
       durationSec,
       voiceTier,
+      voiceProvider,
+      voiceName,
       transcodedFromFileId: fileId,
       addedBy: actor,
     });
