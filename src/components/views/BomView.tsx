@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { InlineEdit } from "@/components/parts/InlineEdit";
 import { partPrice, sumLine, toPart, type Part } from "@/lib/domain";
-import { money, parseAmount, toCsv, groupParts } from "@/components/parts/bom";
+import { money, parseAmount, toCsv, groupParts, detectUnitPrefix, type GroupByMode } from "@/components/parts/bom";
 import { quantityProblem } from "@/lib/parts/quantity";
 import { saveOrMessage, useItems } from "@/lib/client";
 import { conceptQueries } from "@/lib/conceptsClient";
@@ -30,17 +30,24 @@ import { Card } from "@/components/ui/Card";
 import { FromUrl } from "@/components/drafts/FromUrl";
 import { AddPartDialog, ImportDialog, StatusLegend } from "./bom/dialogs";
 
-type GroupBy = "none" | "source" | "status";
-
 export function BomView({ project, section, store }: ViewProps) {
   const { items, loading, error, writeError, add, patch, remove } = useItems(project.id, store);
-  const [groupBy, setGroupBy] = useState<GroupBy>("none");
+  const [groupBy, setGroupBy] = useState<GroupByMode | null>(null);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<Part | null>(null);
   const [actionError, setActionError] = useState("");
 
   const parts = useMemo(() => items.map(toPart), [items]);
+  const hasMultipleUnits = useMemo(() => {
+    const prefs = new Set<string>();
+    for (const p of parts) {
+      const pfx = detectUnitPrefix(p.ref, p.item.data?.unitPrefix);
+      if (pfx) prefs.add(pfx);
+    }
+    return prefs.size >= 2;
+  }, [parts]);
+  const effectiveGroupBy: GroupByMode = groupBy ?? (hasMultipleUnits ? "unit" : "none");
   // ?item=<id> (a link from Traceability, a draft) scrolls to that part and marks it.
   const [focusId, setFocusId] = useState<number | null>(null);
   useEffect(() => {
@@ -54,7 +61,7 @@ export function BomView({ project, section, store }: ViewProps) {
   const [editingPins, setEditingPins] = useState<number | null>(null);
   const pinsPart = editingPins === null ? null : (items.find((i) => i.id === editingPins) ?? null);
   const total = sumLine(parts);
-  const groups = useMemo(() => groupParts(parts, groupBy), [parts, groupBy]);
+  const groups = useMemo(() => groupParts(parts, effectiveGroupBy), [parts, effectiveGroupBy]);
   const statuses = section.statuses ?? [];
 
   const setData = (p: Part, data: Record<string, unknown>) => patch(p.item.id, { data });
@@ -90,9 +97,9 @@ export function BomView({ project, section, store }: ViewProps) {
         </Button>
         <div className="ml-auto flex items-center gap-2" role="group" aria-label="Group parts by">
           <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted">Group by</span>
-          {(["none", "source", "status"] as const).map((g) => (
-            <Button key={g} size="sm" variant={groupBy === g ? "subtle" : "ghost"} aria-pressed={groupBy === g} onClick={() => setGroupBy(g)}>
-              {g === "none" ? "None" : g === "source" ? "Source" : "Status"}
+          {(hasMultipleUnits ? (["none", "unit", "source", "status"] as const) : (["none", "source", "status"] as const)).map((g) => (
+            <Button key={g} size="sm" variant={effectiveGroupBy === g ? "subtle" : "ghost"} aria-pressed={effectiveGroupBy === g} onClick={() => setGroupBy(g)}>
+              {g === "none" ? "None" : g === "unit" ? "Unit" : g === "source" ? "Source" : "Status"}
             </Button>
           ))}
         </div>
@@ -127,7 +134,7 @@ export function BomView({ project, section, store }: ViewProps) {
             <TableBody>
               {groups.map((g) => (
                 <Fragment key={g.key || "all"}>
-                  {groupBy !== "none" && (
+                  {effectiveGroupBy !== "none" && (
                     <TableRow className="bg-subtle hover:bg-subtle">
                       <TableCell colSpan={5} className="py-1.5 text-xs font-medium text-primary">
                         {g.key} <span className="font-mono text-muted">· {g.parts.length} {g.parts.length === 1 ? "part" : "parts"}</span>

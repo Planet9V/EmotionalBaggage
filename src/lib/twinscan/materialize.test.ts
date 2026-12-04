@@ -1,14 +1,41 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { evaluateAssemblyReadiness } from "@/lib/assembly/readiness";
 import { geometry as geometrySchema } from "@/lib/domain/schemas";
 import { authoredEnclosure } from "@/lib/enclosure/authored";
 import type { MicrobitCatalog, MicrobitProject } from "@/lib/hardware-studio/api";
+import { ercSummary } from "@/lib/parts/erc";
+import type { Item } from "@/lib/types";
 import type { HardwareEnvelopeV2 } from "./client";
 import {
+  EmptyOverwriteError,
   buildMaterializedBomItems,
   buildMaterializedEnclosureItem,
   buildMaterializedWireItems,
+  materializeTwinscanToShipwright,
   twinscanToShipwrightGeometry,
 } from "./materialize";
+
+const mockTx = vi.hoisted(() => vi.fn());
+const mockProxyTwinscanRequest = vi.hoisted(() => vi.fn());
+const mockSetConceptHardwareLink = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/db", () => ({
+  tx: mockTx,
+  auditIn: vi.fn(),
+  logEventIn: vi.fn(),
+}));
+
+vi.mock("@/lib/assembly/server", () => ({
+  emitAssemblyReadyIfEligible: vi.fn().mockResolvedValue(false),
+}));
+
+vi.mock("./client", () => ({
+  proxyTwinscanRequest: mockProxyTwinscanRequest,
+}));
+
+vi.mock("./link", () => ({
+  setConceptHardwareLink: mockSetConceptHardwareLink,
+}));
 
 const SAMPLE_CATALOG: MicrobitCatalog = {
   ok: true,
@@ -328,5 +355,196 @@ describe("TwinScan -> Shipwright materialization builders", () => {
     }, "B");
     expect(fallbackWiresA.find((w) => w.data.netClass === "power")?.data.net).toBe("A_3V3");
     expect(fallbackWiresB.find((w) => w.data.netClass === "power")?.data.net).toBe("B_3V3");
+  });
+
+  it("blocks overwriting a populated concept with an empty 0-part/0-wire board unless allowEmptyOverwrite is true", async () => {
+    const emptyProj: MicrobitProject = {
+      ...SAMPLE_PROJECT,
+      id: "mb_empty_stub",
+      name: "Blank Stub",
+      attachments: [],
+      enclosure_config: { ...SAMPLE_PROJECT.enclosure_config!, enabled: false },
+      cad_document: undefined,
+      wiring: { ok: true, conflicts: [], warnings: [], used_pins: [], wiring_steps: [] },
+    };
+
+    mockProxyTwinscanRequest.mockImplementation(async (_method: string, path: string) => {
+      if (path.includes("/catalog")) {
+        return { status: 200, body: Buffer.from(JSON.stringify(SAMPLE_CATALOG)) };
+      }
+      if (path.includes("/envelope")) {
+        return { status: 404, body: Buffer.from("{}") };
+      }
+      return { status: 200, body: Buffer.from(JSON.stringify({ project: emptyProj })) };
+    });
+
+    const queryCalls: string[] = [];
+    mockTx.mockImplementation(async (fn: (c: { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> }) => Promise<unknown>) => {
+      return fn({
+        query: async (sql: string) => {
+          queryCalls.push(sql);
+          if (sql.includes("GROUP BY section")) {
+            return {
+              rows: [
+                { section: "design/bom", count: "14" },
+                { section: "design/wiring", count: "26" },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+      });
+    });
+    mockSetConceptHardwareLink.mockResolvedValue({
+      twinscanProjectId: "mb_empty_stub",
+      familyId: null,
+      lastSyncedRev: 1,
+      lastSyncedAt: "2026-12-03T00:00:00.000Z",
+      lastMaterializedSummary: null,
+    });
+
+    await expect(
+      materializeTwinscanToShipwright({
+        shipwrightProjectId: "baggage-claims",
+        twinscanProjectId: "mb_empty_stub",
+        actor: "demo",
+        workspaceId: "ws_123",
+        replaceExisting: true,
+      })
+    ).rejects.toBeInstanceOf(EmptyOverwriteError);
+    expect(queryCalls.some((q) => q.includes("DELETE FROM items"))).toBe(false);
+
+    const allowed = await materializeTwinscanToShipwright({
+      shipwrightProjectId: "baggage-claims",
+      twinscanProjectId: "mb_empty_stub",
+      actor: "demo",
+      workspaceId: "ws_123",
+      replaceExisting: true,
+      allowEmptyOverwrite: true,
+    });
+    expect(allowed.ok).toBe(true);
+    expect(queryCalls.some((q) => q.includes("DELETE FROM items"))).toBe(true);
+  });
+
+  it("orients TwinScan catalog.py wiring_steps, routes speakers via amps, and passes ERC with 0 errors for Pro Duo", () => {
+    const proUnitA: MicrobitProject = {
+      id: "mb_unit_a",
+      name: "Baggage Claims Pro Duo — Unit A: Carry-On Pro",
+      board_id: "xiao_esp32s3",
+      description: "Carry-On Pro unit",
+      attachments: [
+        { id: "att_amp", accessory_id: "bc_max98357a", label: "MAX98357A 3.2W Class-D I2S Amp", pin: "D1", secondary_pin: "D2", position_mm: [21.5, 11, 2] },
+        { id: "att_spk", accessory_id: "bc_speaker_40mm_3w", label: "40mm 4Ω 3W Cavity Speaker", pin: "SPK_OUT", position_mm: [-24.9, 0, 4.5] },
+        { id: "att_fsr", accessory_id: "bc_fsr_408_strip", label: "Interlink FSR 408 Handle Strip", pin: "D0", position_mm: [21, 0, 12.2] },
+        { id: "att_imu", accessory_id: "bc_lsm6ds3_imu", label: "LSM6DS3 6-Axis IMU Breakout", pin: "D4", secondary_pin: "D5", position_mm: [22, -11, 2] },
+        { id: "att_bat", accessory_id: "bc_lipo_1000mah_jst", label: "3.7V 1000mAh Li-Po (JST-PH)", pin: "3V3", position_mm: [20.1, 0, 16] },
+        { id: "att_res", accessory_id: "bc_resistor_10k_fsr_divider", label: "10 kOhm FSR Divider Resistor + Handle Wrap Kit", pin: "3V3", position_mm: [38, 0, 2] },
+      ],
+      enclosure_config: { ...SAMPLE_PROJECT.enclosure_config!, enabled: true, width_mm: 96, length_mm: 50, height_mm: 30 },
+      code: "",
+      wiring: {
+        ok: true,
+        conflicts: [],
+        warnings: [],
+        used_pins: ["D0", "D1", "D2", "D4", "D5"],
+        wiring_steps: [
+          { step: "1", accessory: "MAX98357A 3.2W Class-D I2S Amp", from_pin: "BCLK", to_pin: "D1", color: "#38bdf8", instruction: "I2S BCLK" },
+          { step: "2", accessory: "MAX98357A 3.2W Class-D I2S Amp", from_pin: "LRC / WS", to_pin: "D2", color: "#a855f7", instruction: "I2S WS" },
+          { step: "3", accessory: "MAX98357A 3.2W Class-D I2S Amp", from_pin: "VIN (3.7V)", to_pin: "3V3", color: "#ef4444", instruction: "Amp Vin" },
+          { step: "4", accessory: "MAX98357A 3.2W Class-D I2S Amp", from_pin: "GND", to_pin: "GND", color: "#334155", instruction: "Amp GND" },
+          { step: "5", accessory: "40mm 4Ω 3W Cavity Speaker", from_pin: "SPK+", to_pin: "SPK_OUT", color: "#f97316", instruction: "Speaker +" },
+          { step: "6", accessory: "40mm 4Ω 3W Cavity Speaker", from_pin: "SPK-", to_pin: "GND", color: "#334155", instruction: "Speaker -" },
+          { step: "7", accessory: "Interlink FSR 408 Handle Strip", from_pin: "SIG", to_pin: "D0", color: "#eab308", instruction: "FSR SIG" },
+          { step: "8", accessory: "Interlink FSR 408 Handle Strip", from_pin: "VCC (3.3V)", to_pin: "3V3", color: "#ef4444", instruction: "FSR VCC" },
+          { step: "9", accessory: "Interlink FSR 408 Handle Strip", from_pin: "GND", to_pin: "GND", color: "#334155", instruction: "FSR GND" },
+          { step: "10", accessory: "LSM6DS3 6-Axis IMU Breakout", from_pin: "SCL", to_pin: "D4", color: "#facc15", instruction: "IMU SCL" },
+          { step: "11", accessory: "LSM6DS3 6-Axis IMU Breakout", from_pin: "SDA", to_pin: "D5", color: "#22d3ee", instruction: "IMU SDA" },
+          { step: "12", accessory: "LSM6DS3 6-Axis IMU Breakout", from_pin: "VCC (3.3V)", to_pin: "3V3", color: "#ef4444", instruction: "IMU VCC" },
+          { step: "13", accessory: "LSM6DS3 6-Axis IMU Breakout", from_pin: "GND", to_pin: "GND", color: "#334155", instruction: "IMU GND" },
+          { step: "14", accessory: "3.7V 1000mAh Li-Po (JST-PH)", from_pin: "+3.7V", to_pin: "3V3", color: "#ef4444", instruction: "LiPo +" },
+          { step: "15", accessory: "3.7V 1000mAh Li-Po (JST-PH)", from_pin: "GND", to_pin: "GND", color: "#334155", instruction: "LiPo -" },
+          { step: "16", accessory: "10 kOhm FSR Divider Resistor + Handle Wrap Kit", from_pin: "+3.3V", to_pin: "3V3", color: "#ef4444", instruction: "Divider 3V3" },
+          { step: "17", accessory: "10 kOhm FSR Divider Resistor + Handle Wrap Kit", from_pin: "GND", to_pin: "GND", color: "#334155", instruction: "Divider GND" },
+        ],
+      },
+      created_at: 1,
+      updated_at: 2,
+    };
+
+    const proUnitB: MicrobitProject = {
+      id: "mb_unit_b",
+      name: "Baggage Claims Pro Duo — Unit B: Baggage Tag Sidekick",
+      board_id: "xiao_nrf52840",
+      description: "Baggage Tag Sidekick unit",
+      attachments: [
+        { id: "att_voice", accessory_id: "bc_wt588f02b_voice", label: "WT588F02B-8S Voice Module", pin: "D6", secondary_pin: "D7", position_mm: [-14, 17, 2] },
+        { id: "att_spk20", accessory_id: "bc_speaker_20mm_05w", label: "20mm 8Ω 0.5W Mylar Speaker", pin: "SPK_OUT", position_mm: [14, 20, 2] },
+        { id: "att_cr2032", accessory_id: "bc_cr2032_dual_holder", label: "2x CR2032 Holder (UL 4200A)", pin: "3V3", position_mm: [0, -21, 2] },
+        { id: "att_cable", accessory_id: "bc_steel_tag_cable", label: "Braided Steel Tag Cable Loop", pin: "MECH", position_mm: [0, 38, 2] },
+      ],
+      enclosure_config: { ...SAMPLE_PROJECT.enclosure_config!, enabled: true, width_mm: 62, length_mm: 92, height_mm: 12.8 },
+      code: "",
+      wiring: {
+        ok: true,
+        conflicts: [],
+        warnings: [],
+        used_pins: ["D6", "D7"],
+        wiring_steps: [
+          { step: "1", accessory: "WT588F02B-8S Voice Module", from_pin: "TX", to_pin: "D6", color: "#38bdf8", instruction: "UART TX" },
+          { step: "2", accessory: "WT588F02B-8S Voice Module", from_pin: "RX", to_pin: "D7", color: "#facc15", instruction: "UART RX" },
+          { step: "3", accessory: "WT588F02B-8S Voice Module", from_pin: "VCC (3.3V)", to_pin: "3V3", color: "#ef4444", instruction: "Voice VCC" },
+          { step: "4", accessory: "WT588F02B-8S Voice Module", from_pin: "GND", to_pin: "GND", color: "#334155", instruction: "Voice GND" },
+          { step: "5", accessory: "20mm 8Ω 0.5W Mylar Speaker", from_pin: "SPK+", to_pin: "SPK_OUT", color: "#f97316", instruction: "Speaker +" },
+          { step: "6", accessory: "20mm 8Ω 0.5W Mylar Speaker", from_pin: "SPK-", to_pin: "GND", color: "#334155", instruction: "Speaker -" },
+          { step: "7", accessory: "2x CR2032 Holder (UL 4200A)", from_pin: "+3.0V", to_pin: "3V3", color: "#ef4444", instruction: "Coin cell +" },
+          { step: "8", accessory: "2x CR2032 Holder (UL 4200A)", from_pin: "GND", to_pin: "GND", color: "#334155", instruction: "Coin cell -" },
+          { step: "9", accessory: "Braided Steel Tag Cable Loop", from_pin: "Mount", to_pin: "GND", color: "#94a3b8", instruction: "Loop anchor" },
+        ],
+      },
+      created_at: 1,
+      updated_at: 2,
+    };
+
+    const bomA = buildMaterializedBomItems(proUnitA, SAMPLE_CATALOG, SAMPLE_ENVELOPE, {
+      id: 201, name: "unit-a.stl", kind: "stl", mime: "model/stl", size: 12000, sha256: "a",
+    }, { prefix: "A", xOffsetMm: -65 });
+    const bomB = buildMaterializedBomItems(proUnitB, SAMPLE_CATALOG, SAMPLE_ENVELOPE, {
+      id: 202, name: "unit-b.stl", kind: "stl", mime: "model/stl", size: 12000, sha256: "b",
+    }, { prefix: "B", xOffsetMm: 65 });
+    const wiresA = buildMaterializedWireItems(proUnitA, "A", SAMPLE_CATALOG);
+    const wiresB = buildMaterializedWireItems(proUnitB, "B", SAMPLE_CATALOG);
+
+    expect(wiresA.find((w) => w.data.to === "A-M2" && w.data.netClass === "audio")?.data).toMatchObject({
+      from: "A-M1", fromPin: "+", to: "A-M2", toPin: "+",
+    });
+    expect(wiresB.find((w) => w.data.to === "B-M2" && w.data.netClass === "audio")?.data).toMatchObject({
+      from: "B-M1", fromPin: "SPK+", to: "B-M2", toPin: "+",
+    });
+
+    const toItems = (rows: typeof bomA): Item[] =>
+      rows.map((r, idx) => ({
+        id: idx + 1,
+        projectId: "baggage-claims",
+        section: r.section,
+        title: r.title,
+        body: r.body,
+        data: r.data,
+        status: r.status,
+        sort: idx + 1,
+      }));
+
+    const partsItems = toItems([...bomA, ...bomB]);
+    const wireItems = toItems([...wiresA, ...wiresB]).map((w, idx) => ({ ...w, id: 100 + idx }));
+    const erc = ercSummary({ parts: partsItems, wires: wireItems, pins: [] }, { projectId: "baggage-claims" });
+    expect(erc.errors).toBe(0);
+    expect(erc.ok).toBe(true);
+
+    const readiness = evaluateAssemblyReadiness({
+      productType: "electronics",
+      items: [...partsItems, ...wireItems],
+      facts: { erc },
+    });
+    expect(readiness.canGenerate).toBe(true);
+    expect(readiness.unitIds).toEqual(["A", "B"]);
   });
 });

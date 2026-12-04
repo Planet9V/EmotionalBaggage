@@ -36,6 +36,7 @@ import { NoParts, StartSchematic } from "./schematic/SchematicEmpty";
 import { SchematicDialogs, type DialogState } from "./schematic/SchematicDialogs";
 import { Card } from "@/components/ui/Card";
 import { todayLocal } from "@/lib/format";
+import { detectUnitPrefix } from "@/components/parts/bom";
 
 const same = (a: XY | null, b: XY) => !!a && Math.round(a.x) === Math.round(b.x) && Math.round(a.y) === Math.round(b.y);
 
@@ -60,6 +61,7 @@ export function SchematicView({ project, section, store }: ViewProps) {
   const pinsApi = usePins(project.id);
 
   const [view, setViewState] = useState<ViewMode>("symbols");
+  const [unitFilter, setUnitFilter] = useState<string>("all");
   const [overlay, setOverlay] = useState<Record<string, XY>>({});
   const [symOverlay, setSymOverlay] = useState<Record<string, XY>>({});
   const [sel, setSel] = useState<Selection>(null);
@@ -89,19 +91,48 @@ export function SchematicView({ project, section, store }: ViewProps) {
     window.localStorage.setItem(VIEW_KEY, v);
   };
 
-  const circuit = useMemo(() => buildCircuit(partsApi.items, wiresApi.items, pinsApi.pins), [partsApi.items, wiresApi.items, pinsApi.pins]);
+  const unitPrefixes = useMemo(() => {
+    const prefs = new Set<string>();
+    for (const item of partsApi.items) {
+      const ref = typeof item.data?.ref === "string" ? item.data.ref : "";
+      const pfx = detectUnitPrefix(ref, item.data?.unitPrefix);
+      if (pfx) prefs.add(pfx);
+    }
+    return [...prefs].sort();
+  }, [partsApi.items]);
+  const hasMultipleUnits = unitPrefixes.length >= 2;
+  const activeUnitFilter =
+    unitFilter === "all" || unitPrefixes.includes(unitFilter) ? unitFilter : "all";
+
+  const visiblePartItems = useMemo(() => {
+    if (activeUnitFilter === "all") return partsApi.items;
+    return partsApi.items.filter((item) => {
+      const ref = typeof item.data?.ref === "string" ? item.data.ref : "";
+      return detectUnitPrefix(ref, item.data?.unitPrefix) === activeUnitFilter;
+    });
+  }, [partsApi.items, activeUnitFilter]);
+
+  const visibleWireItems = useMemo(() => {
+    if (activeUnitFilter === "all") return wiresApi.items;
+    return wiresApi.items.filter((item) => {
+      const from = typeof item.data?.from === "string" ? item.data.from : "";
+      return detectUnitPrefix(from, item.data?.unitPrefix) === activeUnitFilter;
+    });
+  }, [wiresApi.items, activeUnitFilter]);
+
+  const circuit = useMemo(() => buildCircuit(visiblePartItems, visibleWireItems, pinsApi.pins), [visiblePartItems, visibleWireItems, pinsApi.pins]);
   const findings = useMemo(() => checkCircuit(circuit, { projectId: project.id }), [circuit, project.id]);
 
   // the pins-and-wires view lists every pin a part has: its own, its library entry's or its kind's
   const parts = useMemo(
     () =>
-      refParts(partsApi.items).map((p) => {
+      refParts(visiblePartItems).map((p) => {
         const cp = circuit.byRef.get(p.ref);
         return cp && cp.item.id === p.item.id ? { ...p, pins: cp.pins.map((x) => x.name) } : p;
       }),
-    [partsApi.items, circuit]
+    [visiblePartItems, circuit]
   );
-  const wires = useMemo(() => readWires(wiresApi.items), [wiresApi.items]);
+  const wires = useMemo(() => readWires(visibleWireItems), [visibleWireItems]);
   const graph = useMemo(() => buildGraph(parts, wires, overlay, false, pinsLayout), [parts, wires, overlay, pinsLayout]);
   const checks = useMemo(() => computeChecks(parts, wires, netList(circuit.nets)).filter((c) => !c.id.startsWith("loose:")), [parts, wires, circuit]);
   // The net list is the circuit's own nets, the ones the electrical checks and the symbol view read.
@@ -415,6 +446,29 @@ export function SchematicView({ project, section, store }: ViewProps) {
               </button>
             ))}
           </div>
+          {hasMultipleUnits && (
+            <div role="group" aria-label="Filter schematic unit" className="inline-flex rounded-md border border-hairline bg-surface p-0.5 shadow-xs">
+              <button
+                type="button"
+                aria-pressed={activeUnitFilter === "all"}
+                onClick={() => setUnitFilter("all")}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-dutchOrange ${activeUnitFilter === "all" ? "bg-dutchOrange/10 text-primary" : "text-secondary hover:bg-subtle"}`}
+              >
+                All ({wiresApi.items.length})
+              </button>
+              {unitPrefixes.map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  aria-pressed={activeUnitFilter === u}
+                  onClick={() => setUnitFilter(u)}
+                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-dutchOrange ${activeUnitFilter === u ? "bg-dutchOrange/10 text-primary" : "text-secondary hover:bg-subtle"}`}
+                >
+                  Unit {u}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="text-xs text-muted" aria-live="polite">
             {layoutMsg ||
               (unsaved.length

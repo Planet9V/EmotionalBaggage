@@ -370,6 +370,8 @@ export function HardwareStudioShell({
   const [conceptByTwinscanId, setConceptByTwinscanId] = useState<Record<string, string>>({});
   const lastMaterializedSigRef = useRef<string>("");
   const syncDebounceRef = useRef<number | null>(null);
+  const ensureShowcaseCalledRef = useRef<boolean>(false);
+  const userPickedLensRef = useRef<boolean>(false);
 
   // Paired Duo 3D Proximity & Synchronized Dual-Voice Banter State
   const [duoDistanceM, setDuoDistanceM] = useState<number>(4.5);
@@ -518,12 +520,47 @@ export function HardwareStudioShell({
             : null) ||
           null;
 
+        const isShowcaseConcept = shipwrightProjectId === "baggage-claims";
+        const isPopulatedShowcaseProject = (p: MicrobitProject | null) =>
+          Boolean(
+            p &&
+              (p.attachments?.length ?? 0) > 0 &&
+              ((p.product_family?.sibling_project_ids?.length ?? 0) > 1 ||
+                /pro duo|carry-on/i.test(p.name || ""))
+          );
+
+        if (isShowcaseConcept && !selectId && !isPopulatedShowcaseProject(chosen)) {
+          const existingDuo = allProjects.find((p) => isPopulatedShowcaseProject(p)) || null;
+          if (existingDuo) {
+            chosen = existingDuo;
+          } else if (!ensureShowcaseCalledRef.current && shipwrightProjectId) {
+            ensureShowcaseCalledRef.current = true;
+            try {
+              const ensured = await api<{ ok: boolean; unitAProjectId: string }>(
+                `/api/projects/${encodeURIComponent(shipwrightProjectId)}/hardware-link/ensure-showcase`,
+                { method: "POST" }
+              );
+              const refreshed = await listMicrobitProjects();
+              allProjects = refreshed.projects || allProjects;
+              chosen =
+                allProjects.find((p) => p.id === ensured.unitAProjectId) ||
+                allProjects.find((p) => isPopulatedShowcaseProject(p)) ||
+                chosen;
+            } catch (ensureErr) {
+              console.error("[HardwareStudioShell] showcase self-heal failed:", ensureErr);
+            }
+          }
+        }
+
+        let wasAutoCreatedBlank = false;
         if (!chosen && shipwrightProjectId) {
           if (targetNorm) {
             chosen =
               allProjects.find((p) => norm(p.name) === targetNorm) ||
               (shipwrightProjectId === "baggage-claims"
-                ? allProjects.find((p) => norm(p.name).includes("baggage claims")) || null
+                ? allProjects.find((p) => norm(p.name).includes("baggage claims") && (p.attachments?.length ?? 0) > 0) ||
+                  allProjects.find((p) => norm(p.name).includes("baggage claims")) ||
+                  null
                 : null);
           }
           if (!chosen) {
@@ -535,6 +572,7 @@ export function HardwareStudioShell({
               board_id: defaultBoardId,
             });
             chosen = created.project;
+            wasAutoCreatedBlank = true;
             allProjects = [chosen, ...allProjects];
           }
         } else if (!chosen) {
@@ -551,14 +589,22 @@ export function HardwareStudioShell({
             } else {
               writeLinkedTwinscanProjectId(shipwrightProjectId, chosen.id);
             }
-            if (!linkMismatch && !selectId && existingLink?.lastSyncedRev != null) {
+            if (wasAutoCreatedBlank) {
+              lastMaterializedSigRef.current = sig;
+            } else if (!linkMismatch && !selectId && existingLink?.lastSyncedRev != null) {
               lastMaterializedSigRef.current = sig;
               setSyncedRev(existingLink.lastSyncedRev);
               setSyncStatus("synced");
-            } else {
+            } else if ((chosen.attachments?.length ?? 0) > 0 || (chosen.wiring?.wiring_steps?.length ?? 0) > 0) {
               lastMaterializedSigRef.current = sig;
               void materializeToShipwright(chosen.id, { silent: true, sig });
             }
+          }
+          if (
+            !userPickedLensRef.current &&
+            (chosen.product_family?.sibling_project_ids?.length ?? 0) > 1
+          ) {
+            setStudioLens("paired_duo");
           }
           setProject(chosen);
           setCodeDraft(chosen.code);
@@ -590,9 +636,12 @@ export function HardwareStudioShell({
     }
   }, [shipwrightProjectId, project?.id]);
 
-  // Auto-materialize Hardware Studio edits into Shipwright Postgres after a 1.2s settle window.
+  // Auto-materialize populated Hardware Studio edits into Shipwright Postgres after a 1.2s settle window.
   useEffect(() => {
     if (!shipwrightProjectId || !project?.id) return;
+    if ((project.attachments?.length ?? 0) === 0 && (project.wiring?.wiring_steps?.length ?? 0) === 0) {
+      return;
+    }
     const sig = computeProjectSig(project);
     if (lastMaterializedSigRef.current === sig) return;
     if (syncDebounceRef.current) {
@@ -2657,7 +2706,10 @@ export function HardwareStudioShell({
                 <button
                   key={lens.id}
                   type="button"
-                  onClick={() => setStudioLens(lens.id)}
+                  onClick={() => {
+                    userPickedLensRef.current = true;
+                    setStudioLens(lens.id);
+                  }}
                   className={cn(
                     "rounded px-2 py-1 font-medium transition-colors cursor-pointer",
                     studioLens === lens.id
@@ -2804,7 +2856,10 @@ export function HardwareStudioShell({
               <Button
                 size="sm"
                 variant={studioLens === "paired_duo" ? "default" : "outline"}
-                onClick={() => setStudioLens((l) => (l === "paired_duo" ? "workbench" : "paired_duo"))}
+                onClick={() => {
+                  userPickedLensRef.current = true;
+                  setStudioLens((l) => (l === "paired_duo" ? "workbench" : "paired_duo"));
+                }}
                 className={cn(
                   "h-6 gap-1 px-2 text-[10px] cursor-pointer",
                   studioLens === "paired_duo"

@@ -41,6 +41,15 @@ import { EmptyState, LoadingBlocks } from "@/components/ui/states";
 import { PlacedParts } from "@/components/layout/PlacedParts";
 import { Card } from "@/components/ui/Card";
 import { FromUrl } from "@/components/drafts/FromUrl";
+import { detectUnitPrefix } from "@/components/parts/bom";
+
+function isEnclosurePart(p: LayoutPart): boolean {
+  return (
+    p.geometry.shape === "shell" ||
+    p.geometry.print === true ||
+    /^(?:[A-Z]-)?ENC\d*$/i.test(p.ref.trim())
+  );
+}
 import { channelName } from "@/lib/channels/registry";
 
 const BOM_STORE = "design/bom";
@@ -58,6 +67,7 @@ export function LayoutView({ project }: ViewProps) {
   const [step, setStep] = useState(1);
   const [wall, setWall] = useState(2);
   const [activeView, setActiveView] = useState<ViewKey>("top");
+  const [unitFilter, setUnitFilter] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const nudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -67,17 +77,46 @@ export function LayoutView({ project }: ViewProps) {
 
   // Parts with geometry, with the dragged one at its live position.
   const placed = useMemo(() => {
-    const out: LayoutPart[] = [];
+    const out: Array<LayoutPart & { unitPrefix: string | null }> = [];
     for (const p of parts) {
       if (!p.geometry) continue;
       const g: PartGeometry = live && live.id === p.item.id ? { ...p.geometry, pos: live.pos } : p.geometry;
-      out.push({ id: p.item.id, ref: p.ref, label: labelOf(p), geometry: g, ...(insideOfOf(p.item.data) ? { insideOf: insideOfOf(p.item.data) } : {}) });
+      out.push({
+        id: p.item.id,
+        ref: p.ref,
+        label: labelOf(p),
+        geometry: g,
+        unitPrefix: detectUnitPrefix(p.ref, p.item.data?.unitPrefix),
+        ...(insideOfOf(p.item.data) ? { insideOf: insideOfOf(p.item.data) } : {}),
+      });
     }
     return out;
   }, [parts, live]);
 
-  const shells = useMemo(() => placed.filter((p) => p.geometry.shape === "shell"), [placed]);
-  const bodies = useMemo(() => placed.filter((p) => p.geometry.shape !== "shell"), [placed]);
+  const unitPrefixes = useMemo(() => {
+    const prefs = new Set<string>();
+    for (const p of placed) {
+      if (p.unitPrefix) prefs.add(p.unitPrefix);
+    }
+    return [...prefs].sort();
+  }, [placed]);
+  const hasMultipleUnits = unitPrefixes.length >= 2;
+  const effectiveUnit =
+    unitFilter && (unitFilter === "all" || unitPrefixes.includes(unitFilter))
+      ? unitFilter
+      : hasMultipleUnits
+        ? unitPrefixes[0]
+        : "all";
+  const visiblePlaced = useMemo(
+    () =>
+      effectiveUnit === "all"
+        ? placed
+        : placed.filter((p) => p.unitPrefix === effectiveUnit),
+    [placed, effectiveUnit]
+  );
+
+  const shells = useMemo(() => visiblePlaced.filter(isEnclosurePart), [visiblePlaced]);
+  const bodies = useMemo(() => visiblePlaced.filter((p) => !isEnclosurePart(p)), [visiblePlaced]);
   const shell = shells[0] ?? null;
   const floor = floorLevel(shell?.geometry ?? null, wall);
   const checks = useMemo(() => runChecks(bodies, shell?.geometry ?? null, wall), [bodies, shell, wall]);
@@ -308,6 +347,18 @@ export function LayoutView({ project }: ViewProps) {
             </Button>
           ))}
         </div>
+        {hasMultipleUnits && (
+          <div className="inline-flex rounded-md border border-hairline bg-surface p-0.5" role="group" aria-label="Filter physical layout unit">
+            {unitPrefixes.map((u) => (
+              <Button key={u} size="sm" className="h-7" variant={effectiveUnit === u ? "subtle" : "ghost"} aria-pressed={effectiveUnit === u} onClick={() => setUnitFilter(u)}>
+                Unit {u}
+              </Button>
+            ))}
+            <Button size="sm" className="h-7" variant={effectiveUnit === "all" ? "subtle" : "ghost"} aria-pressed={effectiveUnit === "all"} onClick={() => setUnitFilter("all")}>
+              All
+            </Button>
+          </div>
+        )}
         <label className="flex items-center gap-2 text-xs text-secondary">
           <input type="checkbox" checked={snapOn} onChange={(e) => setSnapOn(e.target.checked)} className="accent-[#E05A10]" />
           Snap to grid

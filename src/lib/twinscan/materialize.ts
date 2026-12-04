@@ -49,6 +49,19 @@ export interface MaterializeResult {
   summary: HardwareMaterializedSummary & { revisionSeq: number };
 }
 
+/**
+ * Error thrown when attempting to overwrite a populated Shipwright design with an
+ * empty Hardware Studio stub (`0` attachments, `0` wires) unless explicitly permitted.
+ */
+export class EmptyOverwriteError extends Error {
+  readonly status = 409;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "EmptyOverwriteError";
+  }
+}
+
 function round2(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
 }
@@ -78,6 +91,14 @@ function inferShipwrightLibraryId(...hints: Array<string | null | undefined>): s
     candidate = "ssd1306-oled-i2c";
   } else if (hay.includes("speaker")) {
     candidate = "speaker-small";
+  } else if (
+    hay.includes("lipo") ||
+    hay.includes("li-po") ||
+    hay.includes("cr2032") ||
+    hay.includes("battery") ||
+    hay.includes("18650")
+  ) {
+    candidate = "battery-holder-18650";
   } else if (hay.includes("resistor") || /\b10k\b/.test(hay)) {
     candidate = "resistor-axial";
   } else if (hay.includes("jst-ph") || hay.includes("jst_ph")) {
@@ -382,18 +403,6 @@ export function buildMaterializedBomItems(
   return rows;
 }
 
-function resolveAttachmentRef(
-  project: MicrobitProject,
-  labelOrId: string,
-  fallbackIndex: number
-): string {
-  const idx = project.attachments.findIndex(
-    (a) => a.label === labelOrId || a.id === labelOrId || a.accessory_id === labelOrId
-  );
-  if (idx >= 0) return `M${idx + 1}`;
-  return `M${fallbackIndex + 1}`;
-}
-
 function classifyWireNet(fromPin: string, toPin: string, color?: string): NetClass {
   const inferred = inferNetClass([{ pin: fromPin }, { pin: toPin }]);
   if (inferred) return inferred.netClass;
@@ -403,48 +412,238 @@ function classifyWireNet(fromPin: string, toPin: string, color?: string): NetCla
   return "signal";
 }
 
+function isCanonicalMcuPin(rawPin: string, mcuLibraryId?: string): boolean {
+  const pin = rawPin.trim();
+  if (!pin) return false;
+  if (/^(D\d+|P\d+|GP\d+|GPIO\d+|A\d+|3V3|3V|5V|VBUS|VSYS|BAT[+-]|SPK_OUT|GND)$/i.test(pin)) {
+    return true;
+  }
+  if (!mcuLibraryId) return false;
+  const lib = libraryEntryById(mcuLibraryId);
+  if (!lib) return false;
+  return lib.pins.some((p) => p.name.toLowerCase() === pin.toLowerCase());
+}
+
 /**
- * Builds `design/wiring` rows from a Hardware Studio project's wiring topology so
- * Shipwright `03 DESIGN → Schematic` and `04 PROTOTYPE → Wiring and soldering` match 1:1.
+ * Normalizes the orientation of TwinScan `wiring_steps` pins so the MCU pin is always paired
+ * cleanly against the accessory pin, regardless of whether TwinScan emitted `from_pin` as the
+ * accessory signal (catalog.py default) or the MCU pin.
+ *
+ * @param rawFromPin - Raw `from_pin` string from TwinScan wiring rules.
+ * @param rawToPin - Raw `to_pin` string from TwinScan wiring rules.
+ * @param mcuLibraryId - Resolved Shipwright library ID for the board, if any.
+ * @returns Normalized `{ mcuPin, accPin }` pair.
  */
+function orientMcuAndAccessoryPins(
+  rawFromPin: string,
+  rawToPin: string,
+  mcuLibraryId?: string
+): { mcuPin: string; accPin: string } {
+  const fromPin = rawFromPin.trim();
+  const toPin = rawToPin.trim();
+
+  const fromIsMcu = isCanonicalMcuPin(fromPin, mcuLibraryId);
+  const toIsMcu = isCanonicalMcuPin(toPin, mcuLibraryId);
+
+  let mcuPin = !fromIsMcu && toIsMcu ? toPin : fromPin;
+  const accPin = !fromIsMcu && toIsMcu ? fromPin : toPin;
+
+  if (mcuPin.toUpperCase() === "3V" && mcuLibraryId) {
+    const lib = libraryEntryById(mcuLibraryId);
+    if (lib && !lib.pins.some((p) => p.name === "3V") && lib.pins.some((p) => p.name === "3V3")) {
+      mcuPin = "3V3";
+    }
+  } else if (mcuPin.toLowerCase() === "3v3") {
+    mcuPin = "3V3";
+  } else if (/^gnd$/i.test(mcuPin)) {
+    mcuPin = "GND";
+  }
+
+  return { mcuPin: mcuPin || "D0", accPin: accPin || "SIG" };
+}
+
 /**
- * Maps Hardware Studio wiring rules and attachment pin allocations into Shipwright `design/wiring` items.
+ * Strips parenthetical voltage notes (e.g. `VCC (3.3V)` -> `VCC`) and normalizes an accessory
+ * pin name onto the canonical pin defined by its Shipwright library entry when available.
+ *
+ * @param rawPin - Raw pin name on the accessory side of a TwinScan wire.
+ * @param accLibraryId - Resolved Shipwright library ID for the accessory, if any.
+ * @returns Canonical pin name matching `libraryEntryById(accLibraryId)` or cleaned label.
  */
-export function buildMaterializedWireItems(project: MicrobitProject, prefix?: string): MaterializedItemRow[] {
+export function normalizeAccessoryPinForLibrary(rawPin: string, accLibraryId?: string): string {
+  const cleaned = rawPin
+    .trim()
+    .replace(/\s*\([^)]*\)\s*/g, "")
+    .trim();
+  const primaryAlias = cleaned.split("/")[0]?.trim() || cleaned;
+
+  if (!accLibraryId) {
+    return primaryAlias || rawPin.trim() || "SIG";
+  }
+
+  const lib = libraryEntryById(accLibraryId);
+  if (!lib) {
+    return primaryAlias || rawPin.trim() || "SIG";
+  }
+
+  for (const candidate of [rawPin.trim(), cleaned, primaryAlias]) {
+    const exact = lib.pins.find((p) => p.name === candidate);
+    if (exact) return exact.name;
+    const insensitive = lib.pins.find((p) => p.name.toLowerCase() === candidate.toLowerCase());
+    if (insensitive) return insensitive.name;
+  }
+
+  const upper = primaryAlias.toUpperCase();
+
+  if (accLibraryId === "speaker-small") {
+    if (upper.includes("+") || upper === "POS" || upper === "SIG") return "+";
+    if (upper.includes("-") || upper === "NEG" || upper === "GND") return "-";
+  }
+
+  if (
+    accLibraryId === "battery-holder-18650" ||
+    accLibraryId === "battery-holder-2xaa" ||
+    accLibraryId === "battery-holder-3xaa"
+  ) {
+    if (upper === "GND" || upper === "-" || upper === "BAT-") return "-";
+    if (upper.startsWith("+") || upper === "VCC" || upper === "VBAT" || upper === "BAT+" || upper === "3V3" || upper === "3V") {
+      return "+";
+    }
+  }
+
+  if (accLibraryId === "resistor-axial" || accLibraryId === "jst-ph-2") {
+    if (upper === "GND" || upper === "-") return "2";
+    return "1";
+  }
+
+  if (accLibraryId === "max98357a-breakout") {
+    if (upper === "LRC" || upper === "WS" || upper === "LRCLK" || upper === "LRCK") return "LRC";
+    if (upper === "BCLK" || upper === "BCK" || upper === "SCK") return "BCLK";
+    if (upper === "DIN" || upper === "SD" || upper === "DATA") return "DIN";
+    if (upper === "VIN" || upper === "VCC" || upper === "3V3" || upper === "+3.7V" || upper === "+5V") return "Vin";
+    if (upper === "GND") return "GND";
+    if (upper === "SPK+") return "+";
+    if (upper === "SPK-") return "-";
+  }
+
+  return primaryAlias || rawPin.trim() || "SIG";
+}
+
+function findUnitAudioAmpIndex(project: MicrobitProject, excludeIndex: number): number {
+  return project.attachments.findIndex((att, idx) => {
+    if (idx === excludeIndex) return false;
+    const hay = `${att.accessory_id} ${att.label}`.toLowerCase();
+    return (
+      hay.includes("max98357") ||
+      hay.includes("wt588") ||
+      hay.includes("dfplayer") ||
+      hay.includes("audio_amp") ||
+      hay.includes("class-d") ||
+      hay.includes("voice module")
+    );
+  });
+}
+
+function resolveAttachmentIndex(
+  project: MicrobitProject,
+  labelOrId: string,
+  fallbackIndex: number
+): number {
+  const idx = project.attachments.findIndex(
+    (a) => a.label === labelOrId || a.id === labelOrId || a.accessory_id === labelOrId
+  );
+  return idx >= 0 ? idx : fallbackIndex;
+}
+
+/**
+ * Maps Hardware Studio wiring rules and attachment pin allocations into Shipwright `design/wiring` items,
+ * orienting MCU vs accessory pins, normalizing library pin names, and routing speakers from audio amps.
+ */
+export function buildMaterializedWireItems(
+  project: MicrobitProject,
+  prefix?: string,
+  catalog?: MicrobitCatalog
+): MaterializedItemRow[] {
   const steps = project.wiring?.wiring_steps ?? [];
   const rows: MaterializedItemRow[] = [];
   const pfx = prefix ? `${prefix}-` : "";
-  const fromRef = `${pfx}U1`;
+  const mcuRef = `${pfx}U1`;
+  const mcuLibraryId = inferShipwrightLibraryId(project.board_id, catalog?.board?.name);
+  const catalogAccessories = normalizeCatalogList(catalog?.accessories);
 
   if (steps.length > 0) {
     steps.forEach((step, idx) => {
-      const toRef = `${pfx}${resolveAttachmentRef(project, step.accessory, idx)}`;
-      const fromPin = (step.from_pin || "").trim() || "P0";
-      const toPin = (step.to_pin || "").trim() || "SIG";
-      const netClass = classifyWireNet(fromPin, toPin, step.color);
-      const net =
+      const attIdx = resolveAttachmentIndex(project, step.accessory, idx);
+      const att = project.attachments[attIdx];
+      const spec = att ? findAccessorySpec(att.accessory_id, catalogAccessories) : undefined;
+      const toRef = `${pfx}M${attIdx + 1}`;
+      const accLibraryId = inferShipwrightLibraryId(att?.accessory_id, spec?.name, att?.label, step.accessory);
+
+      const { mcuPin, accPin } = orientMcuAndAccessoryPins(
+        (step.from_pin || "").trim() || "P0",
+        (step.to_pin || "").trim() || "SIG",
+        mcuLibraryId
+      );
+
+      const isSpeakerRoute =
+        accLibraryId === "speaker-small" ||
+        mcuPin.toUpperCase() === "SPK_OUT" ||
+        /^SPK[+-]?$/i.test(accPin.trim());
+      const ampIdx = isSpeakerRoute ? findUnitAudioAmpIndex(project, attIdx) : -1;
+
+      let wireFromRef = mcuRef;
+      let wireFromPin = mcuPin;
+      const wireToRef = toRef;
+      let wireToPin = normalizeAccessoryPinForLibrary(accPin, accLibraryId);
+      let netClass = classifyWireNet(wireFromPin, wireToPin, step.color);
+      let net =
         netClass === "ground"
           ? "GND"
           : netClass === "power"
             ? prefix
-              ? `${prefix}_${fromPin}`
-              : fromPin
-            : `${fromPin}_${toRef}`;
+              ? `${prefix}_${wireFromPin}`
+              : wireFromPin
+            : `${wireFromPin}_${wireToRef}`;
+      let colour = normalizeWireColour(step.color, netClass);
 
-      const colour = normalizeWireColour(step.color, netClass);
-      const wireConnection = inferConnectionKind(step.accessory, step.instruction);
+      if (ampIdx >= 0) {
+        const ampAtt = project.attachments[ampIdx];
+        const ampSpec = findAccessorySpec(ampAtt.accessory_id, catalogAccessories);
+        const ampLibId = inferShipwrightLibraryId(ampAtt.accessory_id, ampSpec?.name, ampAtt.label);
+        const positive = accPin.includes("+") || mcuPin.toUpperCase() === "SPK_OUT";
+
+        wireFromRef = `${pfx}M${ampIdx + 1}`;
+        wireFromPin =
+          ampLibId === "max98357a-breakout"
+            ? positive
+              ? "+"
+              : "-"
+            : ampLibId === "dfplayer-mini"
+              ? positive
+                ? "SPK_1"
+                : "SPK_2"
+              : positive
+                ? "SPK+"
+                : "SPK-";
+        wireToPin = positive ? "+" : "-";
+        netClass = "audio";
+        net = `${prefix ? `${prefix}_` : ""}${positive ? "SPK_POS" : "SPK_NEG"}`;
+        colour = positive ? "orange" : "black";
+      }
+
+      const wireConnection = inferConnectionKind(step.accessory, step.instruction, att?.label);
 
       rows.push({
         section: "design/wiring",
-        title: `${fromRef} ${fromPin} → ${toRef} ${toPin}`,
-        body: step.instruction || `${step.accessory} (${fromPin} -> ${toPin})`,
+        title: `${wireFromRef} ${wireFromPin} → ${wireToRef} ${wireToPin}`,
+        body: step.instruction || `${step.accessory} (${wireFromPin} -> ${wireToPin})`,
         status: "to solder",
         data: {
           order: idx + 1,
-          from: fromRef,
-          fromPin,
-          to: toRef,
-          toPin,
+          from: wireFromRef,
+          fromPin: wireFromPin,
+          to: wireToRef,
+          toPin: wireToPin,
           net,
           netClass,
           colour,
@@ -484,12 +683,12 @@ export function buildMaterializedWireItems(project: MicrobitProject, prefix?: st
     for (const pair of pairs) {
       rows.push({
         section: "design/wiring",
-        title: `${fromRef} ${pair.fromPin} → ${ref} ${pair.toPin}`,
+        title: `${mcuRef} ${pair.fromPin} → ${ref} ${pair.toPin}`,
         body: `${att.label}: ${pair.fromPin} to ${pair.toPin}`,
         status: "to solder",
         data: {
           order,
-          from: fromRef,
+          from: mcuRef,
           fromPin: pair.fromPin,
           to: ref,
           toPin: pair.toPin,
@@ -651,8 +850,16 @@ export async function materializeTwinscanToShipwright(params: {
   actor: string;
   workspaceId: string;
   replaceExisting?: boolean;
+  allowEmptyOverwrite?: boolean;
 }): Promise<MaterializeResult> {
-  const { shipwrightProjectId, twinscanProjectId, actor, workspaceId, replaceExisting = true } = params;
+  const {
+    shipwrightProjectId,
+    twinscanProjectId,
+    actor,
+    workspaceId,
+    replaceExisting = true,
+    allowEmptyOverwrite = false,
+  } = params;
   const authCtx = { workspaceId, projectId: twinscanProjectId, actor };
 
   const [projRes, catRes, envRes] = await Promise.all([
@@ -740,6 +947,36 @@ export async function materializeTwinscanToShipwright(params: {
   const revisionSeq = Number(envelope?.revision?.seq ?? 1);
 
   const persisted = await tx(async (c) => {
+    const incomingAttachmentCount = familyUnits.reduce(
+      (sum, u) => sum + (Array.isArray(u.attachments) ? u.attachments.length : 0),
+      0
+    );
+    const incomingWireTotal = familyUnits.reduce(
+      (sum, u) => sum + (Array.isArray(u.wiring?.wiring_steps) ? u.wiring.wiring_steps.length : 0),
+      0
+    );
+
+    if (replaceExisting && !allowEmptyOverwrite && incomingAttachmentCount === 0 && incomingWireTotal === 0) {
+      const countsRes = await c.query<{ section: string; count: string }>(
+        `SELECT section, count(*)::text AS count
+         FROM items
+         WHERE project_id=$1 AND section IN ('design/bom','design/wiring')
+         GROUP BY section`,
+        [shipwrightProjectId]
+      );
+      let existingBom = 0;
+      let existingWires = 0;
+      for (const r of countsRes.rows) {
+        if (r.section === "design/bom") existingBom = Number(r.count);
+        if (r.section === "design/wiring") existingWires = Number(r.count);
+      }
+      if (existingBom > 1 || existingWires > 0) {
+        throw new EmptyOverwriteError(
+          `Refusing to overwrite a populated concept (${existingBom} BOM parts, ${existingWires} wires) with an empty Hardware Studio board (0 attachments, 0 wires). Select the Pro Duo project first or pass allowEmptyOverwrite=true.`
+        );
+      }
+    }
+
     const existingEncRes = await c.query<{ data: Record<string, unknown> }>(
       `SELECT data FROM items WHERE project_id=$1 AND section='design/enclosure' ORDER BY id DESC LIMIT 1`,
       [shipwrightProjectId]
@@ -777,7 +1014,7 @@ export async function materializeTwinscanToShipwright(params: {
           xOffsetMm: u.xOffsetMm,
         })
       );
-      wireRows.push(...buildMaterializedWireItems(u.unitProj, u.prefix));
+      wireRows.push(...buildMaterializedWireItems(u.unitProj, u.prefix, catalog));
     }
 
     // Re-number wires sequentially across combined units

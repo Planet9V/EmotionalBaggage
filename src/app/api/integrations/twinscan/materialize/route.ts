@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { body as readBody, requireProject, route, sessionOf } from "@/lib/api/route";
-import { materializeTwinscanToShipwright } from "@/lib/twinscan/materialize";
+import { EmptyOverwriteError, materializeTwinscanToShipwright } from "@/lib/twinscan/materialize";
 import { resolveSessionWorkspaceId } from "@/lib/twinscan/workspace";
 
 const materializeBody = z.object({
   shipwrightProjectId: z.string().trim().min(1).max(128),
   twinscanProjectId: z.string().trim().min(1).max(128),
   replaceExisting: z.boolean().optional().default(true),
+  allowEmptyOverwrite: z.boolean().optional().default(false),
 });
 
 /**
@@ -21,13 +22,23 @@ export const POST = route(async (req: Request) => {
   await requireProject(b.shipwrightProjectId);
   const workspaceId = await resolveSessionWorkspaceId(session);
 
-  const result = await materializeTwinscanToShipwright({
-    shipwrightProjectId: b.shipwrightProjectId,
-    twinscanProjectId: b.twinscanProjectId,
-    actor: session.username,
-    workspaceId,
-    replaceExisting: b.replaceExisting,
-  });
-
-  return NextResponse.json(result);
+  try {
+    const result = await materializeTwinscanToShipwright({
+      shipwrightProjectId: b.shipwrightProjectId,
+      twinscanProjectId: b.twinscanProjectId,
+      actor: session.username,
+      workspaceId,
+      replaceExisting: b.replaceExisting,
+      allowEmptyOverwrite: b.allowEmptyOverwrite,
+    });
+    return NextResponse.json(result);
+  } catch (err) {
+    if (err instanceof EmptyOverwriteError) {
+      return NextResponse.json(
+        { error: err.message, code: "EMPTY_OVERWRITE_BLOCKED" },
+        { status: 409 }
+      );
+    }
+    throw err;
+  }
 });

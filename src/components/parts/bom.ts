@@ -33,12 +33,48 @@ export function cartUrl(entries: { asin: string; qty: number }[]): string {
 }
 
 export type Group = { key: string; parts: Part[]; total: number };
+export type GroupByMode = "none" | "unit" | "source" | "status";
 
-export function groupParts(parts: Part[], by: "none" | "source" | "status"): Group[] {
+/**
+ * Extracts a multi-unit prefix such as `"A"` or `"B"` from a BOM part reference or `unitPrefix` field.
+ *
+ * @param ref - Part reference designator (e.g. `"A-U1"`, `"B-ENC1"`, `"U1"`).
+ * @param explicitPrefix - Optional explicit `data.unitPrefix` stored on the item.
+ * @returns Uppercase unit letter when present, or `null` for single-unit parts.
+ */
+export function detectUnitPrefix(ref: string, explicitPrefix?: unknown): string | null {
+  if (typeof explicitPrefix === "string" && /^[A-Z]$/i.test(explicitPrefix.trim())) {
+    return explicitPrefix.trim().toUpperCase();
+  }
+  const m = /^([A-Z])-[A-Z0-9]/i.exec((ref || "").trim());
+  return m ? m[1].toUpperCase() : null;
+}
+
+const UNIT_GROUP_LABELS: Record<string, string> = {
+  A: "Unit A — Carry-On Pro",
+  B: "Unit B — Baggage Tag Sidekick",
+};
+
+/**
+ * Groups BOM parts by `none`, `unit`, `source`, or `status` with computed cost subtotals.
+ *
+ * @param parts - List of parsed BOM parts.
+ * @param by - Grouping dimension.
+ * @returns Array of labelled groups and their total cost.
+ */
+export function groupParts(parts: Part[], by: GroupByMode): Group[] {
   if (by === "none") return [{ key: "", parts, total: sumLine(parts) }];
   const map = new Map<string, Part[]>();
   for (const p of parts) {
-    const k = (by === "source" ? partSource(p).trim() : p.item.status.trim()) || "(none)";
+    let k: string;
+    if (by === "unit") {
+      const pfx = detectUnitPrefix(p.ref, p.item.data?.unitPrefix);
+      k = pfx ? UNIT_GROUP_LABELS[pfx] ?? `Unit ${pfx}` : "Shared / Unassigned";
+    } else if (by === "source") {
+      k = partSource(p).trim() || "(none)";
+    } else {
+      k = p.item.status.trim() || "(none)";
+    }
     map.set(k, [...(map.get(k) ?? []), p]);
   }
   return [...map.entries()].map(([key, ps]) => ({ key, parts: ps, total: sumLine(ps) }));
