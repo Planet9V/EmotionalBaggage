@@ -44,7 +44,7 @@ function makeFakePool(options?: {
       });
       return { rowCount: 1, rows: [{ id }] };
     }
-    if (sql.includes("SELECT id FROM items WHERE project_id=$1 AND section=$2 AND title=$3")) {
+    if (sql.includes("SELECT id FROM items WHERE project_id=$1 AND section=$2")) {
       return { rowCount: 0, rows: [] };
     }
     if (sql.includes("SELECT data->>'ref' AS ref FROM items")) {
@@ -120,6 +120,19 @@ describe("seedProDuoShowcase", () => {
     expect(bomRows).toHaveLength(14);
     expect(wireRows).toHaveLength(26);
     expect(encRows).toHaveLength(1);
+    expect(insertedItems.filter((r) => r.section === "design/requirements")).toHaveLength(6);
+    expect(insertedItems.filter((r) => r.section === "prototype/tests")).toHaveLength(6);
+    expect(insertedItems.filter((r) => r.section === "prototype/builds")).toHaveLength(2);
+    expect(insertedItems.filter((r) => r.section === "production/suppliers")).toHaveLength(4);
+    expect(insertedItems.filter((r) => r.section === "production/compliance")).toHaveLength(4);
+    expect(insertedItems.filter((r) => r.section === "marketing/brand")).toHaveLength(1);
+    expect(insertedItems.filter((r) => r.section === "sales/listing")).toHaveLength(1);
+    expect(
+      executedSql.some((q) => q.sql.includes("jsonb_build_object('parts'"))
+    ).toBe(true);
+    expect(
+      executedSql.some((q) => q.sql.includes("sales_regions"))
+    ).toBe(true);
 
     const encAuthored = encRows[0]?.data.authored as {
       checks: Array<{ label: string; ok: boolean }>;

@@ -23,6 +23,12 @@ import { buildCircuit } from "@/lib/parts/circuit";
 import { checkCircuit } from "@/lib/parts/erc";
 import { readEconomics } from "@/lib/economics/read";
 import { referenceUnitCost, type UnitCost } from "@/lib/economics/compute";
+import {
+  PRO_DUO_BRAND_KIT,
+  PRO_DUO_LISTING,
+  PRO_DUO_WELCOME_SUMMARY,
+  type ProDuoWelcomeSummary,
+} from "@/lib/story/proDuoContent";
 import type { Item } from "@/lib/types";
 
 const CURRENCY = "USD"; // a new concept's currency
@@ -89,6 +95,8 @@ export type ExampleData = {
   campaigns: Item[];
   social: Item[];
   launch: Item[];
+  /** Unified two-unit Pro Duo system overview & Unit A/B renders */
+  proDuo: ProDuoWelcomeSummary;
   /** every stage's gate, by stage key, in its true state for the example */
   gates: Record<string, ExampleGate>;
   /** the unit cost, built up by the app's own calculation at the example's first planned batch size */
@@ -100,6 +108,26 @@ export async function exampleData(): Promise<ExampleData> {
   const all = seedRows(new Set(((await readManifest()) ?? []).map((e) => e.title)));
   const of = (section: string) => all.filter((r) => r.section === section);
   const parts = of(STORE.parts);
+  const brandItem: Item = {
+    id: 90001,
+    projectId: SEED_PROJECT.id,
+    section: PRO_DUO_BRAND_KIT.section,
+    title: PRO_DUO_BRAND_KIT.title,
+    body: PRO_DUO_BRAND_KIT.body,
+    data: PRO_DUO_BRAND_KIT.data,
+    status: PRO_DUO_BRAND_KIT.status,
+    sort: 90001,
+  };
+  const listingItem: Item = {
+    id: 90002,
+    projectId: SEED_PROJECT.id,
+    section: PRO_DUO_LISTING.section,
+    title: PRO_DUO_LISTING.title,
+    body: PRO_DUO_LISTING.body,
+    data: PRO_DUO_LISTING.data,
+    status: PRO_DUO_LISTING.status,
+    sort: 90002,
+  };
   return {
     parts,
     wires: of(STORE.wiring),
@@ -108,7 +136,7 @@ export async function exampleData(): Promise<ExampleData> {
     claims: of("research/claims"),
     positioning: of("marketing/positioning"),
     ads: of("marketing/ads"),
-    listing: of("sales/listing"),
+    listing: [listingItem],
     channels: of("sales/channels"),
     brief: of("concept/brief"),
     requirements: of("design/requirements"),
@@ -116,11 +144,12 @@ export async function exampleData(): Promise<ExampleData> {
     assembly: of("prototype/assembly"),
     tests: of("prototype/tests"),
     economics: of("production/economics"),
-    brand: of("marketing/brand"),
+    brand: [...of("marketing/brand"), brandItem],
     landing: of("marketing/landing"),
     campaigns: of("marketing/campaigns"),
     social: of("marketing/social"),
     launch: of("marketing/launch"),
+    proDuo: PRO_DUO_WELCOME_SUMMARY,
     gates: gates(all),
     unit: referenceUnitCost(readEconomics({ parts, economics: of("production/economics"), channels: of("sales/channels"), methods: of("production/methods"), batches: of("production/batches"), printJobs: of("prototype/printing") }, CURRENCY)),
   };

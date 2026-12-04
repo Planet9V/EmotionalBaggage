@@ -126,7 +126,7 @@ export const SLATE_MS = 900;
 
 /** The owner's first note, quoted exactly where it is quoted. */
 export const ORIGIN = {
-  eyebrow: "It started as a joke: the worked example, Baggage Claims MK1",
+  eyebrow: "It started as a joke: the worked example, Baggage Claims Pro Duo (Unit A + Unit B)",
   title: "Is your idea good enough? Ours was a joke.",
   body: [
     "The first note asked for “a quick gag and potential quick buck”: a device on the luggage that is “the comedic relief of all the airport luggage moments of absurdity”.",

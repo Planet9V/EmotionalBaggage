@@ -1,11 +1,11 @@
 /**
  * Idempotent boot-time upgrade of the seeded example concept (`baggage-claims`) into the
- * unified Baggage Claims Pro Duo (Unit A + Unit B) flagship showcase.
+ * unified Baggage Claims Pro Duo (Unit A + Unit B) flagship showcase across Stages 01–07.
  *
- * Uses a PostgreSQL advisory transaction lock and one-time event marker (`seed.pro_duo_showcase_v1`)
- * so both fresh installs and existing Railway databases receive all 14 BOM parts, 26 wiring
- * connections, zero-collision Unit A + Unit B STL/3MF CAD files, 7 enclosure renders, and
- * `assembly.ready` event without overwriting populated user modifications.
+ * Uses a PostgreSQL advisory transaction lock and one-time event marker (`seed.pro_duo_showcase_v3`)
+ * so both fresh installs and existing Railway databases receive all 14 BOM parts, 26 0-ERC wiring
+ * connections, zero-collision Unit A + Unit B STL/3MF CAD files, 7 enclosure renders, complete
+ * Stage 01–07 Pro Duo content, bidirectional traceability links, and `assembly.ready`.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,12 +14,20 @@ import { logEventIn } from "@/lib/db";
 import { authoredEnclosure } from "@/lib/enclosure/authored";
 import { sha256 } from "@/lib/hash";
 import { SEED_PROJECT } from "@/lib/seed";
-import { SOURCES_STORE } from "./parts";
+import { SOURCES_STORE, STORY_STORE, storyPart, type StoryPartKey } from "./parts";
+import {
+  PRO_DUO_BRIEF_UPDATES,
+  PRO_DUO_STORY_UPDATES,
+  PRO_DUO_SUPPLIER_MAP,
+  PRO_DUO_TRACE_LINKS,
+  getAllProDuoStageRows,
+  type ProDuoSeedRow,
+} from "./proDuoContent";
 
 export const PRO_DUO_CONCEPT_NAME = "Baggage Claims Pro Duo (Unit A + Unit B)";
 export const PRO_DUO_ONE_LINER =
   "A motion- and grip-reactive audio Pro Duo: Carry-On Pro handle pod (Unit A) and Baggage Tag Sidekick (Unit B) that swap heckling banter over BLE 5.0.";
-export const PRO_DUO_SHOWCASE_EVENT = "seed.pro_duo_showcase_v2";
+export const PRO_DUO_SHOWCASE_EVENT = "seed.pro_duo_showcase_v4";
 
 const PRO_DUO_ASSETS_DIR = join("seed", "concepts", "baggage-claims", "pro-duo");
 
@@ -141,7 +149,7 @@ async function upsertProDuoAsset(
 }
 
 function buildProDuoBomRows(unitAStlId: number, unitBStlId: number) {
-  return [
+  const rows = [
     {
       section: "design/bom",
       title: "[Unit A] Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP)",
@@ -457,6 +465,18 @@ function buildProDuoBomRows(unitAStlId: number, unitBStlId: number) {
       },
     },
   ];
+  return rows.map((row) => {
+    const ref = String((row.data as { ref?: string }).ref ?? "");
+    const supplier = PRO_DUO_SUPPLIER_MAP[ref];
+    return {
+      ...row,
+      data: {
+        ...row.data,
+        ...(ref ? { key: ref.toLowerCase() } : {}),
+        ...(supplier ? { supplier } : {}),
+      },
+    };
+  });
 }
 
 function buildProDuoWiringRows() {
@@ -467,33 +487,33 @@ function buildProDuoWiringRows() {
     status: string;
     data: Record<string, unknown>;
   }> = [
-    { section: "design/wiring", title: "A-U1 D1 → A-M1 BCLK", body: "Connect BCLK on MAX98357A 3.2W Class-D I2S Amp → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D1", status: "to solder", data: { to: "A-M1", net: "D1_A-M1", from: "A-U1", order: 1, toPin: "BCLK", colour: "blue", boardId: "xiao_esp32s3", fromPin: "D1", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 D2 → A-M1 LRC", body: "Connect LRC / WS on MAX98357A 3.2W Class-D I2S Amp → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D2", status: "to solder", data: { to: "A-M1", net: "D2_A-M1", from: "A-U1", order: 2, toPin: "LRC", colour: "purple", boardId: "xiao_esp32s3", fromPin: "D2", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 3V3 → A-M1 Vin", body: "Connect VIN (3.7V) on MAX98357A 3.2W Class-D I2S Amp → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M1", net: "A_3V3", from: "A-U1", order: 3, toPin: "Vin", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 GND → A-M1 GND", body: "Connect GND on MAX98357A 3.2W Class-D I2S Amp → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M1", net: "GND", from: "A-U1", order: 4, toPin: "GND", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-M1 + → A-M2 +", body: "Connect MAX98357A Class-D Amp speaker output + to 40mm 4Ω 3W Cavity Speaker +", status: "to solder", data: { to: "A-M2", net: "A_SPK_POS", from: "A-M1", order: 5, toPin: "+", colour: "orange", boardId: "xiao_esp32s3", fromPin: "+", netClass: "audio", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-M1 - → A-M2 -", body: "Connect MAX98357A Class-D Amp speaker output - to 40mm 4Ω 3W Cavity Speaker -", status: "to solder", data: { to: "A-M2", net: "A_SPK_NEG", from: "A-M1", order: 6, toPin: "-", colour: "black", boardId: "xiao_esp32s3", fromPin: "-", netClass: "audio", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 D0 → A-M3 SIG", body: "Connect SIG on Interlink FSR 408 Handle Strip → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D0", status: "to solder", data: { to: "A-M3", net: "D0_A-M3", from: "A-U1", order: 7, toPin: "SIG", colour: "yellow", boardId: "xiao_esp32s3", fromPin: "D0", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 3V3 → A-M3 VCC", body: "Connect VCC (3.3V) on Interlink FSR 408 Handle Strip → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M3", net: "A_3V3", from: "A-U1", order: 8, toPin: "VCC", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 GND → A-M3 GND", body: "Connect GND on Interlink FSR 408 Handle Strip → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M3", net: "GND", from: "A-U1", order: 9, toPin: "GND", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 D4 → A-M4 SCL", body: "Connect SCL on LSM6DS3 6-Axis IMU Breakout → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D4", status: "to solder", data: { to: "A-M4", net: "D4_A-M4", from: "A-U1", order: 10, toPin: "SCL", colour: "yellow", boardId: "xiao_esp32s3", fromPin: "D4", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 D5 → A-M4 SDA", body: "Connect SDA on LSM6DS3 6-Axis IMU Breakout → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D5", status: "to solder", data: { to: "A-M4", net: "D5_A-M4", from: "A-U1", order: 11, toPin: "SDA", colour: "blue", boardId: "xiao_esp32s3", fromPin: "D5", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 3V3 → A-M4 VCC", body: "Connect VCC (3.3V) on LSM6DS3 6-Axis IMU Breakout → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M4", net: "A_3V3", from: "A-U1", order: 12, toPin: "VCC", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 GND → A-M4 GND", body: "Connect GND on LSM6DS3 6-Axis IMU Breakout → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M4", net: "GND", from: "A-U1", order: 13, toPin: "GND", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 3V3 → A-M5 +", body: "Connect +3.7V on 3.7V 1000mAh Li-Po (JST-PH) → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M5", net: "A_3V3", from: "A-U1", order: 14, toPin: "+", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "jst-ph", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 GND → A-M5 -", body: "Connect GND on 3.7V 1000mAh Li-Po (JST-PH) → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M5", net: "GND", from: "A-U1", order: 15, toPin: "-", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "jst-ph", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 3V3 → A-M6 1", body: "Connect +3.3V on 10 kOhm FSR Divider Resistor + Handle Wrap Kit → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M6", net: "A_3V3", from: "A-U1", order: 16, toPin: "1", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "A-U1 GND → A-M6 2", body: "Connect GND on 10 kOhm FSR Divider Resistor + Handle Wrap Kit → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M6", net: "GND", from: "A-U1", order: 17, toPin: "2", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-U1 D6 → B-M1 TX", body: "Connect TX on WT588F02B-8S Voice Module → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) D6", status: "to solder", data: { to: "B-M1", net: "D6_B-M1", from: "B-U1", order: 18, toPin: "TX", colour: "blue", boardId: "xiao_nrf52840", fromPin: "D6", netClass: "signal", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-U1 D7 → B-M1 RX", body: "Connect RX on WT588F02B-8S Voice Module → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) D7", status: "to solder", data: { to: "B-M1", net: "D7_B-M1", from: "B-U1", order: 19, toPin: "RX", colour: "yellow", boardId: "xiao_nrf52840", fromPin: "D7", netClass: "signal", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-U1 3V3 → B-M1 VCC", body: "Connect VCC (3.3V) on WT588F02B-8S Voice Module → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) 3V3", status: "to solder", data: { to: "B-M1", net: "B_3V3", from: "B-U1", order: 20, toPin: "VCC", colour: "red", boardId: "xiao_nrf52840", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-U1 GND → B-M1 GND", body: "Connect GND on WT588F02B-8S Voice Module → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) GND", status: "to solder", data: { to: "B-M1", net: "GND", from: "B-U1", order: 21, toPin: "GND", colour: "black", boardId: "xiao_nrf52840", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-M1 SPK+ → B-M2 +", body: "Connect WT588F02B-8S Voice Module SPK+ to 20mm 8Ω 0.5W Mylar Speaker +", status: "to solder", data: { to: "B-M2", net: "B_SPK_POS", from: "B-M1", order: 22, toPin: "+", colour: "orange", boardId: "xiao_nrf52840", fromPin: "SPK+", netClass: "audio", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-M1 SPK- → B-M2 -", body: "Connect WT588F02B-8S Voice Module SPK- to 20mm 8Ω 0.5W Mylar Speaker -", status: "to solder", data: { to: "B-M2", net: "B_SPK_NEG", from: "B-M1", order: 23, toPin: "-", colour: "black", boardId: "xiao_nrf52840", fromPin: "SPK-", netClass: "audio", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-U1 3V3 → B-M3 +", body: "Connect +3.0V on 2x CR2032 Holder (UL 4200A) → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) 3V3", status: "to solder", data: { to: "B-M3", net: "B_3V3", from: "B-U1", order: 24, toPin: "+", colour: "red", boardId: "xiao_nrf52840", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-U1 GND → B-M3 -", body: "Connect GND on 2x CR2032 Holder (UL 4200A) → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) GND", status: "to solder", data: { to: "B-M3", net: "GND", from: "B-U1", order: 25, toPin: "-", colour: "black", boardId: "xiao_nrf52840", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-    { section: "design/wiring", title: "B-U1 GND → B-M4 Mount", body: "Connect Mount on Braided Steel Tag Cable Loop → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) GND", status: "to solder", data: { to: "B-M4", net: "GND", from: "B-U1", order: 26, toPin: "Mount", colour: "grey", boardId: "xiao_nrf52840", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
-  ];
+      { section: "design/wiring", title: "A-U1 D1 → A-M1 BCLK", body: "Connect BCLK on MAX98357A 3.2W Class-D I2S Amp → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D1", status: "to solder", data: { to: "A-M1", net: "D1_A-M1", from: "A-U1", order: 1, toPin: "BCLK", colour: "blue", boardId: "xiao_esp32s3", fromPin: "D1", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 D2 → A-M1 LRC", body: "Connect LRC / WS on MAX98357A 3.2W Class-D I2S Amp → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D2", status: "to solder", data: { to: "A-M1", net: "D2_A-M1", from: "A-U1", order: 2, toPin: "LRC", colour: "purple", boardId: "xiao_esp32s3", fromPin: "D2", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 3V3 → A-M1 Vin", body: "Connect VIN (3.7V) on MAX98357A 3.2W Class-D I2S Amp → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M1", net: "A_3V3", from: "A-U1", order: 3, toPin: "Vin", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 GND → A-M1 GND", body: "Connect GND on MAX98357A 3.2W Class-D I2S Amp → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M1", net: "GND", from: "A-U1", order: 4, toPin: "GND", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-M1 + → A-M2 +", body: "Connect MAX98357A Class-D Amp speaker output + to 40mm 4Ω 3W Cavity Speaker +", status: "to solder", data: { to: "A-M2", net: "A_SPK_POS", from: "A-M1", order: 5, toPin: "+", colour: "orange", boardId: "xiao_esp32s3", fromPin: "+", netClass: "audio", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-M1 - → A-M2 -", body: "Connect MAX98357A Class-D Amp speaker output - to 40mm 4Ω 3W Cavity Speaker -", status: "to solder", data: { to: "A-M2", net: "A_SPK_NEG", from: "A-M1", order: 6, toPin: "-", colour: "black", boardId: "xiao_esp32s3", fromPin: "-", netClass: "audio", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 D0 → A-M3 SIG", body: "Connect SIG on Interlink FSR 408 Handle Strip → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D0", status: "to solder", data: { to: "A-M3", net: "D0_A-M3", from: "A-U1", order: 7, toPin: "SIG", colour: "yellow", boardId: "xiao_esp32s3", fromPin: "D0", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 3V3 → A-M3 VCC", body: "Connect VCC (3.3V) on Interlink FSR 408 Handle Strip → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M3", net: "A_3V3", from: "A-U1", order: 8, toPin: "VCC", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 GND → A-M3 GND", body: "Connect GND on Interlink FSR 408 Handle Strip → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M3", net: "GND", from: "A-U1", order: 9, toPin: "GND", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 D4 → A-M4 SCL", body: "Connect SCL on LSM6DS3 6-Axis IMU Breakout → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D4", status: "to solder", data: { to: "A-M4", net: "D4_A-M4", from: "A-U1", order: 10, toPin: "SCL", colour: "yellow", boardId: "xiao_esp32s3", fromPin: "D4", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 D5 → A-M4 SDA", body: "Connect SDA on LSM6DS3 6-Axis IMU Breakout → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) D5", status: "to solder", data: { to: "A-M4", net: "D5_A-M4", from: "A-U1", order: 11, toPin: "SDA", colour: "blue", boardId: "xiao_esp32s3", fromPin: "D5", netClass: "signal", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 3V3 → A-M4 VCC", body: "Connect VCC (3.3V) on LSM6DS3 6-Axis IMU Breakout → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M4", net: "A_3V3", from: "A-U1", order: 12, toPin: "VCC", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 GND → A-M4 GND", body: "Connect GND on LSM6DS3 6-Axis IMU Breakout → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M4", net: "GND", from: "A-U1", order: 13, toPin: "GND", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 3V3 → A-M5 +", body: "Connect +3.7V on 3.7V 1000mAh Li-Po (JST-PH) → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M5", net: "A_3V3", from: "A-U1", order: 14, toPin: "+", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "jst-ph", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 GND → A-M5 -", body: "Connect GND on 3.7V 1000mAh Li-Po (JST-PH) → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M5", net: "GND", from: "A-U1", order: 15, toPin: "-", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "jst-ph", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 3V3 → A-M6 1", body: "Connect +3.3V on 10 kOhm FSR Divider Resistor + Handle Wrap Kit → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) 3V3", status: "to solder", data: { to: "A-M6", net: "A_3V3", from: "A-U1", order: 16, toPin: "1", colour: "red", boardId: "xiao_esp32s3", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "A-U1 GND → A-M6 2", body: "Connect GND on 10 kOhm FSR Divider Resistor + Handle Wrap Kit → Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP) GND", status: "to solder", data: { to: "A-M6", net: "GND", from: "A-U1", order: 17, toPin: "2", colour: "black", boardId: "xiao_esp32s3", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "A", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-U1 D6 → B-M1 TX", body: "Connect TX on WT588F02B-8S Voice Module → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) D6", status: "to solder", data: { to: "B-M1", net: "D6_B-M1", from: "B-U1", order: 18, toPin: "TX", colour: "blue", boardId: "xiao_nrf52840", fromPin: "D6", netClass: "signal", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-U1 D7 → B-M1 RX", body: "Connect RX on WT588F02B-8S Voice Module → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) D7", status: "to solder", data: { to: "B-M1", net: "D7_B-M1", from: "B-U1", order: 19, toPin: "RX", colour: "yellow", boardId: "xiao_nrf52840", fromPin: "D7", netClass: "signal", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-U1 3V3 → B-M1 VCC", body: "Connect VCC (3.3V) on WT588F02B-8S Voice Module → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) 3V3", status: "to solder", data: { to: "B-M1", net: "B_3V3", from: "B-U1", order: 20, toPin: "VCC", colour: "red", boardId: "xiao_nrf52840", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-U1 GND → B-M1 GND", body: "Connect GND on WT588F02B-8S Voice Module → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) GND", status: "to solder", data: { to: "B-M1", net: "GND", from: "B-U1", order: 21, toPin: "GND", colour: "black", boardId: "xiao_nrf52840", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-M1 SPK+ → B-M2 +", body: "Connect WT588F02B-8S Voice Module SPK+ to 20mm 8Ω 0.5W Mylar Speaker +", status: "to solder", data: { to: "B-M2", net: "B_SPK_POS", from: "B-M1", order: 22, toPin: "+", colour: "orange", boardId: "xiao_nrf52840", fromPin: "SPK+", netClass: "audio", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-M1 SPK- → B-M2 -", body: "Connect WT588F02B-8S Voice Module SPK- to 20mm 8Ω 0.5W Mylar Speaker -", status: "to solder", data: { to: "B-M2", net: "B_SPK_NEG", from: "B-M1", order: 23, toPin: "-", colour: "black", boardId: "xiao_nrf52840", fromPin: "SPK-", netClass: "audio", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-U1 3V3 → B-M3 +", body: "Connect +3.0V on 2x CR2032 Holder (UL 4200A) → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) 3V3", status: "to solder", data: { to: "B-M3", net: "B_3V3", from: "B-U1", order: 24, toPin: "+", colour: "red", boardId: "xiao_nrf52840", fromPin: "3V3", netClass: "power", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-U1 GND → B-M3 -", body: "Connect GND on 2x CR2032 Holder (UL 4200A) → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) GND", status: "to solder", data: { to: "B-M3", net: "GND", from: "B-U1", order: 25, toPin: "-", colour: "black", boardId: "xiao_nrf52840", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+      { section: "design/wiring", title: "B-U1 GND → B-M4 Mount", body: "Connect Mount on Braided Steel Tag Cable Loop → Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE) GND", status: "to solder", data: { to: "B-M4", net: "GND", from: "B-U1", order: 26, toPin: "Mount", colour: "grey", boardId: "xiao_nrf52840", fromPin: "GND", netClass: "ground", connection: "solder", unitPrefix: "B", hardwareStudioSource: true } },
+    ];
   return rows;
 }
 
@@ -544,6 +564,201 @@ function buildProDuoEnclosureRow() {
       hardwareStudioSource: true,
     },
   };
+}
+
+async function upsertSingleStageRow(c: PoolClient, projectId: string, row: ProDuoSeedRow): Promise<void> {
+  const rowKey = typeof row.data.key === "string" ? row.data.key : null;
+  const isBrandKit = row.section === "marketing/brand" && row.data.kind === "kit";
+
+  let existingId: number | null = null;
+  if (rowKey) {
+    const found = await c.query<{ id: number }>(
+      `SELECT id FROM items WHERE project_id=$1 AND section=$2 AND data->>'key'=$3 ORDER BY id LIMIT 1`,
+      [projectId, row.section, rowKey]
+    );
+    if (found.rows.length > 0) existingId = Number(found.rows[0].id);
+  } else if (isBrandKit) {
+    const found = await c.query<{ id: number }>(
+      `SELECT id FROM items WHERE project_id=$1 AND section=$2 AND data->>'kind'='kit' ORDER BY id LIMIT 1`,
+      [projectId, row.section]
+    );
+    if (found.rows.length > 0) existingId = Number(found.rows[0].id);
+  } else {
+    const found = await c.query<{ id: number }>(
+      `SELECT id FROM items WHERE project_id=$1 AND section=$2 AND title=$3 ORDER BY id LIMIT 1`,
+      [projectId, row.section, row.title]
+    );
+    if (found.rows.length > 0) existingId = Number(found.rows[0].id);
+  }
+
+  const dataJson = JSON.stringify({ ...row.data, proDuoShowcase: true });
+  if (existingId !== null) {
+    await c.query(
+      `UPDATE items SET title=$2, body=$3, data = COALESCE(data, '{}'::jsonb) || $4::jsonb, status=$5, updated_at=now() WHERE id=$1`,
+      [existingId, row.title, row.body, dataJson, row.status]
+    );
+  } else {
+    await c.query(
+      `INSERT INTO items (project_id, section, title, body, data, status, sort)
+       VALUES ($1,$2,$3,$4,$5,$6,(SELECT COALESCE(MAX(sort),0)+1 FROM items WHERE project_id=$1))`,
+      [projectId, row.section, row.title, row.body, dataJson, row.status]
+    );
+  }
+}
+
+async function wireProDuoTraceLinks(c: PoolClient, projectId: string): Promise<void> {
+  const partReqs = new Map<string, string[]>();
+  const testReqs = new Map<string, string[]>();
+
+  for (const link of PRO_DUO_TRACE_LINKS) {
+    const partKeys = link.partRefs.map((r) => r.toLowerCase());
+    for (const pk of partKeys) {
+      partReqs.set(pk, [...(partReqs.get(pk) ?? []), link.requirementKey]);
+    }
+    for (const tk of link.testKeys) {
+      testReqs.set(tk, [...(testReqs.get(tk) ?? []), link.requirementKey]);
+    }
+
+    await c.query(
+      `UPDATE items
+       SET data = COALESCE(data, '{}'::jsonb) || jsonb_build_object('parts', $3::jsonb, 'tests', $4::jsonb),
+           updated_at = now()
+       WHERE project_id=$1 AND section='design/requirements' AND data->>'key'=$2`,
+      [projectId, link.requirementKey, JSON.stringify(partKeys), JSON.stringify(link.testKeys)]
+    );
+  }
+
+  for (const [ref, supplier] of Object.entries(PRO_DUO_SUPPLIER_MAP)) {
+    const partKey = ref.toLowerCase();
+    const reqs = [...new Set(partReqs.get(partKey) ?? [])];
+    await c.query(
+      `UPDATE items
+       SET data = COALESCE(data, '{}'::jsonb) || jsonb_build_object('key', $3::text, 'supplier', $4::text, 'requirements', $5::jsonb),
+           updated_at = now()
+       WHERE project_id=$1 AND section='design/bom' AND data->>'ref'=$2`,
+      [projectId, ref, partKey, supplier, JSON.stringify(reqs)]
+    );
+  }
+
+  for (const [testKey, reqKeys] of testReqs.entries()) {
+    await c.query(
+      `UPDATE items
+       SET data = COALESCE(data, '{}'::jsonb) || jsonb_build_object('requirements', $3::jsonb),
+           updated_at = now()
+       WHERE project_id=$1 AND section='prototype/tests' AND data->>'key'=$2`,
+      [projectId, testKey, JSON.stringify([...new Set(reqKeys)])]
+    );
+  }
+}
+
+async function cleanupLegacyMk1SeedRows(c: PoolClient, projectId: string): Promise<void> {
+  await c.query(
+    `DELETE FROM items
+     WHERE project_id=$1
+       AND section IN (
+         'design/requirements',
+         'prototype/tests',
+         'prototype/printing',
+         'prototype/builds',
+         'production/economics',
+         'sales/listing',
+         'sales/channels'
+       )
+       AND (
+         data ? 'proposal'
+         OR title LIKE 'Detect:%'
+         OR title IN (
+           'Governor',
+           'Power',
+           'Controls',
+           'Enclosure',
+           'Firmware sketch compiles',
+           'Hinge clearance coupon',
+           'Print-in-place clamshell',
+           'Voice pack (DLC)',
+           'Amazon listing not started',
+           'Build guide — all 8 checks',
+           'Drop',
+           'Weigh-in',
+           'Carry',
+           'Idle',
+           'Sleep current',
+           'Own site',
+           'Kickstarter',
+           'TikTok Shop',
+           'Amazon',
+           'Airport gift-shop wholesale',
+           '1 unit (prototype)',
+           '100 units (first small run)',
+           '1,000 units'
+         )
+       )
+       AND COALESCE(data->>'proDuoShowcase', 'false') <> 'true'`,
+    [projectId]
+  );
+}
+
+/**
+ * Upserts Stage 01–07 Pro Duo content (Concept Story, Brief, Press/FAQ, Requirements, Printing,
+ * Assembly, Tests, Builds, Suppliers, Methods, Compliance, Economics, Batches, Brand Kit,
+ * Positioning, Amazon Listing, Channels, Marketing copy) and bidirectional traceability links.
+ *
+ * @param c - Active PostgreSQL transaction client (never calls `q()` to avoid startup deadlocks).
+ * @param projectId - Seeded Showcase project identifier (`baggage-claims`).
+ */
+export async function upsertProDuoStageRows(c: PoolClient, projectId: string): Promise<void> {
+  await c.query(
+    `UPDATE projects
+     SET sales_regions = '["us","eu"]'::jsonb, updated_at=now()
+     WHERE id=$1 AND (sales_regions IS NULL OR sales_regions = '[]'::jsonb)`,
+    [projectId]
+  );
+
+  await cleanupLegacyMk1SeedRows(c, projectId);
+
+  for (const [partKey, update] of Object.entries(PRO_DUO_STORY_UPDATES) as Array<
+    [StoryPartKey, (typeof PRO_DUO_STORY_UPDATES)[StoryPartKey]]
+  >) {
+    const meta = storyPart(partKey);
+    const title = meta?.heading ?? partKey;
+    const found = await c.query<{ id: number }>(
+      `SELECT id FROM items WHERE project_id=$1 AND section=$2 AND data->>'part'=$3 ORDER BY id LIMIT 1`,
+      [projectId, STORY_STORE, partKey]
+    );
+    const patchData: Record<string, unknown> = {
+      part: partKey,
+      ...(update.position ? { position: update.position } : {}),
+      ...(update.examples ? { examples: update.examples } : {}),
+    };
+    if (found.rows.length > 0) {
+      await c.query(
+        `UPDATE items
+         SET title=$2, body=$3, data = COALESCE(data, '{}'::jsonb) || $4::jsonb, status='written', updated_at=now()
+         WHERE id=$1`,
+        [found.rows[0].id, title, update.body, JSON.stringify(patchData)]
+      );
+    } else {
+      await c.query(
+        `INSERT INTO items (project_id, section, title, body, data, status, sort)
+         VALUES ($1,$2,$3,$4,$5,'written',(SELECT COALESCE(MAX(sort),0)+1 FROM items WHERE project_id=$1))`,
+        [projectId, STORY_STORE, title, update.body, JSON.stringify(patchData)]
+      );
+    }
+  }
+
+  for (const briefUpdate of PRO_DUO_BRIEF_UPDATES) {
+    await c.query(
+      `UPDATE items SET body=$3, status=$4, updated_at=now()
+       WHERE project_id=$1 AND section='concept/brief' AND title=$2`,
+      [projectId, briefUpdate.title, briefUpdate.body, briefUpdate.status]
+    );
+  }
+
+  for (const row of getAllProDuoStageRows()) {
+    await upsertSingleStageRow(c, projectId, row);
+  }
+
+  await wireProDuoTraceLinks(c, projectId);
 }
 
 /**
@@ -664,6 +879,9 @@ export async function seedProDuoShowcase(
         "Paired BLE 5.0 system: Unit A Carry-On Pro (XIAO ESP32S3 + MAX98357A 3.2W Class-D amp + 40mm 3W speaker + FSR 408 grip + LSM6DS3 IMU + 1000mAh Li-Po) scans & greets Unit B Baggage Tag Sidekick (XIAO nRF52840 Sense + WT588F02B-8S voice + 20mm speaker + IATA-compliant dual CR2032).",
       ]
     );
+
+    // Upgrade Stage 01-07 content, Concept Story, Brand Kit, Compliance, Amazon Listing, and A-*/B-* Traceability
+    await upsertProDuoStageRows(c, id);
 
     // Clear broken blank-stub hardware link (0 wires / <= 1 part) so Hardware Studio auto-heals to Unit A + Unit B
     await c.query(

@@ -8,6 +8,7 @@ import { authoredEnclosure, authoredOf, type AuthoredEnclosure } from "@/lib/enc
 import { fileSlug } from "@/lib/format";
 import { libraryEntryById } from "@/lib/parts/library";
 import { SOURCES_STORE } from "@/lib/story/parts";
+import { PRO_DUO_SUPPLIER_MAP } from "@/lib/story/proDuoContent";
 import { proxyTwinscanRequest, type HardwareEnvelopeV2 } from "./client";
 import {
   setConceptHardwareLink,
@@ -356,29 +357,29 @@ export function buildMaterializedBomItems(
 
     const encGeometry: Geometry = stlFile
       ? {
-          shape: "box",
-          size: [ew, eh, el],
-          pos: [xShift, round2(eh / 2), 0],
-          explode: [0, 35, 0],
-          basis: "doc",
-          basisSource: "Hardware Studio CSG",
-          print: true,
-          file: {
-            id: stlFile.id,
-            name: stlFile.name,
-            format: "stl",
-            scale: 1,
-          },
-        }
+        shape: "box",
+        size: [ew, eh, el],
+        pos: [xShift, round2(eh / 2), 0],
+        explode: [0, 35, 0],
+        basis: "doc",
+        basisSource: "Hardware Studio CSG",
+        print: true,
+        file: {
+          id: stlFile.id,
+          name: stlFile.name,
+          format: "stl",
+          scale: 1,
+        },
+      }
       : {
-          shape: "shell",
-          size: [ew, eh, el],
-          pos: [xShift, round2(eh / 2), 0],
-          explode: [0, 35, 0],
-          basis: "doc",
-          basisSource: "Hardware Studio CSG",
-          print: true,
-        };
+        shape: "shell",
+        size: [ew, eh, el],
+        pos: [xShift, round2(eh / 2), 0],
+        explode: [0, 35, 0],
+        basis: "doc",
+        basisSource: "Hardware Studio CSG",
+        print: true,
+      };
 
     rows.push({
       section: "design/bom",
@@ -669,13 +670,13 @@ export function buildMaterializedWireItems(
       },
       ...(att.secondary_pin
         ? [
-            {
-              fromPin: att.secondary_pin,
-              toPin: "AUX",
-              net: `${att.secondary_pin}_${ref}`,
-              netClass: classifyWireNet(att.secondary_pin, "AUX"),
-            },
-          ]
+          {
+            fromPin: att.secondary_pin,
+            toPin: "AUX",
+            net: `${att.secondary_pin}_${ref}`,
+            netClass: classifyWireNet(att.secondary_pin, "AUX"),
+          },
+        ]
         : []),
       { fromPin: "3V", toPin: "3V", net: prefix ? `${prefix}_3V3` : "3V3", netClass: "power" },
       { fromPin: "GND", toPin: "GND", net: "GND", netClass: "ground" },
@@ -983,6 +984,16 @@ export async function materializeTwinscanToShipwright(params: {
     );
     const existingAuthored = authoredOf(existingEncRes.rows[0]?.data);
 
+    const existingBomRes = await c.query<{ data: Record<string, unknown> }>(
+      `SELECT data FROM items WHERE project_id=$1 AND section='design/bom'`,
+      [shipwrightProjectId]
+    );
+    const existingBomByRef = new Map<string, Record<string, unknown>>();
+    for (const r of existingBomRes.rows) {
+      const ref = typeof r.data?.ref === "string" ? r.data.ref.trim() : "";
+      if (ref) existingBomByRef.set(ref, r.data);
+    }
+
     const bomRows: MaterializedItemRow[] = [];
     const wireRows: MaterializedItemRow[] = [];
     const storedUnitFiles: Array<{
@@ -1012,6 +1023,22 @@ export async function materializeTwinscanToShipwright(params: {
         ...buildMaterializedBomItems(u.unitProj, catalog, envelope, stlFile, {
           prefix: u.prefix,
           xOffsetMm: u.xOffsetMm,
+        }).map((row) => {
+          const ref = typeof row.data.ref === "string" ? row.data.ref : "";
+          const prev = existingBomByRef.get(ref);
+          const mergedSupplier =
+            (typeof prev?.supplier === "string" && prev.supplier) || PRO_DUO_SUPPLIER_MAP[ref];
+          return {
+            ...row,
+            data: {
+              ...row.data,
+              ...(ref ? { key: typeof prev?.key === "string" ? prev.key : ref.toLowerCase() } : {}),
+              ...(Array.isArray(prev?.requirements) ? { requirements: prev.requirements } : {}),
+              ...(mergedSupplier ? { supplier: mergedSupplier } : {}),
+              ...(prev?.unit !== undefined ? { unit: prev.unit } : {}),
+              ...(Array.isArray(prev?.priceBreaks) ? { priceBreaks: prev.priceBreaks } : {}),
+            },
+          };
         })
       );
       wireRows.push(...buildMaterializedWireItems(u.unitProj, u.prefix, catalog));
@@ -1043,10 +1070,10 @@ export async function materializeTwinscanToShipwright(params: {
       existingAuthored,
       siblingEntries.length > 0
         ? {
-            extraFiles: siblingEntries.flatMap((e) => [e.threeMfFile, e.stlFile]),
-            extraChecks,
-            extraGeneratedSlugs: siblingEntries.map((e) => e.unitSlug),
-          }
+          extraFiles: siblingEntries.flatMap((e) => [e.threeMfFile, e.stlFile]),
+          extraChecks,
+          extraGeneratedSlugs: siblingEntries.map((e) => e.unitSlug),
+        }
         : undefined
     );
 

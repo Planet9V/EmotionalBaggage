@@ -6,6 +6,7 @@
 // window and nothing of the market stage is drawn until it is asked for. Without script the switch cannot change:
 // Make it is open, with its own no-script stills, and the Sell it views are set out under it.
 import { useState } from "react";
+import { PRO_DUO_WELCOME_SUMMARY, type ProDuoWelcomeSummary } from "@/lib/story/proDuoContent";
 import type { Item } from "@/lib/types";
 import type { MarketData } from "./storyData";
 import type { Product } from "./product/model";
@@ -20,10 +21,77 @@ const GROUPS = Object.keys(PROOF.groups) as Group[];
 const TEXT = "mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8";
 const WIDE = "mx-auto w-full max-w-[90rem] px-2 sm:px-6 lg:px-8";
 
-export function Showcase({ parts, wires, market, product, printed }: { parts: Item[]; wires: Item[]; market: MarketData; product: Product; printed: Printed | null }) {
+export function Showcase({
+  parts,
+  wires,
+  market,
+  product,
+  printed,
+  proDuo = PRO_DUO_WELCOME_SUMMARY,
+}: {
+  parts: Item[];
+  wires: Item[];
+  market: MarketData;
+  product: Product;
+  printed: Printed | null;
+  proDuo?: ProDuoWelcomeSummary;
+}) {
   const [group, setGroup] = useState<Group>("make");
   return (
     <div>
+      <div className={`${TEXT} mb-6`}>
+        <div className="rounded-xl border border-hairline bg-surface p-4 shadow-[var(--shadow-card)] sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-wider text-dutchOrange-600 dark:text-dutchOrange-300">
+                Synchronized Two-Unit Showcase
+              </p>
+              <h3 className="text-base font-semibold text-primary sm:text-lg">{proDuo.name}</h3>
+            </div>
+            <div className="flex flex-wrap gap-2 font-mono text-[12px] text-secondary">
+              <span className="rounded-md border border-hairline bg-subtle px-2.5 py-1">{proDuo.bomCount} BOM parts</span>
+              <span className="rounded-md border border-hairline bg-subtle px-2.5 py-1">{proDuo.wireCount} wires · {proDuo.ercErrors} ERC errors</span>
+              <span className="rounded-md border border-hairline bg-subtle px-2.5 py-1">{proDuo.collisions} CAD collisions</span>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <article className="flex flex-col gap-3 rounded-lg border border-hairline bg-subtle p-3.5 sm:flex-row sm:items-center">
+              <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:w-44">
+                <img
+                  src={proDuo.unitA.render}
+                  alt={proDuo.unitA.label}
+                  className="h-24 w-full rounded-md border border-hairline object-cover"
+                />
+                <img
+                  src={proDuo.unitA.undersideRender}
+                  alt={`${proDuo.unitA.label} handle saddle`}
+                  className="h-24 w-full rounded-md border border-hairline object-cover"
+                />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-sm font-semibold text-primary">{proDuo.unitA.label}</p>
+                <p className="font-mono text-[12px] text-secondary">{proDuo.unitA.dimsMm}</p>
+                <p className="text-[13px] leading-snug text-secondary">{proDuo.unitA.mcu}</p>
+                <p className="text-[12px] leading-snug text-muted">{proDuo.unitA.audioPower}</p>
+              </div>
+            </article>
+            <article className="flex flex-col gap-3 rounded-lg border border-hairline bg-subtle p-3.5 sm:flex-row sm:items-center">
+              <img
+                src={proDuo.unitB.render}
+                alt={proDuo.unitB.label}
+                className="h-24 w-24 shrink-0 rounded-md border border-hairline object-cover"
+              />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-sm font-semibold text-primary">{proDuo.unitB.label}</p>
+                <p className="font-mono text-[12px] text-secondary">{proDuo.unitB.dimsMm}</p>
+                <p className="text-[13px] leading-snug text-secondary">{proDuo.unitB.mcu}</p>
+                <p className="text-[12px] leading-snug text-muted">{proDuo.unitB.audioPower}</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+
       <div className={`${TEXT} flex flex-wrap items-center gap-x-5 gap-y-3`}>
         <div role="group" aria-label={PROOF.switch} className="inline-flex rounded-lg border border-hairline bg-surface p-1 shadow-[var(--shadow-card)]">
           {GROUPS.map((g) => (

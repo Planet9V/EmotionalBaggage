@@ -98,7 +98,7 @@ export const FOOTER = {
  * src/lib/seed.ts, the concept story, and the order of operations as the planner totals it.
  */
 export const EXAMPLE = {
-  name: "Baggage Claims MK1",
+  name: "Baggage Claims Pro Duo (Unit A + Unit B)",
   /**
    * What the example's economics said, as the cost view of "What you get" works it out from the Rev D rows
    * (seed/concepts/baggage-claims/content/2026-11-22-revD-2.json: $30.01 for one unit, $17.67 a unit at 100, parts
