@@ -17,7 +17,11 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as 
 // (tests/api/access-count.test.ts).
 // /api/integrations/twinscan/webhook receives server-to-server callbacks from TwinScan Studio and authenticates
 // with X-Shipwright-Signature HMAC-SHA256 using SHIPWRIGHT_SHARED_SECRET (src/lib/twinscan/client.test.ts).
-const OPEN = new Set(["/api/auth/sign-in", "/api/auth/sign-out", "/api/auth/me", "/api/health", "/api/access-requests", "/api/access-requests/count", "/api/access-requests/details", "/api/events", "/api/auth2/[...all]", "/api/voiceovers/[cue]", "/api/integrations/twinscan/webhook"]);
+// /api/billing/status reveals only public Stripe configuration status to signed-out visitors;
+// /api/billing/checkout starts a Stripe Checkout session from /welcome pricing cards;
+// /api/billing/checkout-status verifies a Stripe checkout return session_id;
+// /api/billing/stripe/webhook authenticates server-to-server Stripe events with Stripe-Signature HMAC-SHA256.
+const OPEN = new Set(["/api/auth/sign-in", "/api/auth/sign-out", "/api/auth/me", "/api/health", "/api/access-requests", "/api/access-requests/count", "/api/access-requests/details", "/api/events", "/api/auth2/[...all]", "/api/voiceovers/[cue]", "/api/integrations/twinscan/webhook", "/api/billing/status", "/api/billing/checkout", "/api/billing/checkout-status", "/api/billing/stripe/webhook"]);
 
 /** Every route.ts under src/app/api, as its URL path, found on disk so a new route cannot be missed. */
 function routeFiles(dir = API_DIR): { file: string; path: string }[] {

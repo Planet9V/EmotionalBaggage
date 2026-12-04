@@ -27,9 +27,9 @@ import { escapeIdentifier, escapeLiteral, type Pool, type PoolClient } from "pg"
 /** Read and write: the app's own tables. `users`, `sessions` and `sign_in_attempts` belong to the old sign-in, which
  *  runs on the request connection until the cut-over. */
 export const APP_TABLES = [
-  "access_requests", "campaign_results", "chat_messages", "chats", "credentials", "drafts", "embeddings", "events", "files", "gates",
+  "access_requests", "agent_runs", "ai_credit_ledger", "billing_subscriptions", "campaign_results", "chat_messages", "chats", "credentials", "drafts", "embeddings", "events", "files", "gates",
   "items", "link_clicks", "messages", "pins", "printers", "projects", "research", "settings", "sign_in_attempts", "sessions",
-  "site_events", "source_chunks", "tracked_links", "users",
+  "site_events", "source_chunks", "stripe_webhook_events", "tracked_links", "users",
 ] as const;
 /** Read and add to, never change. */
 export const APPEND_ONLY = ["audit_log"] as const;

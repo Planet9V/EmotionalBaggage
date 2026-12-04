@@ -10,6 +10,11 @@ import { OriginScenes } from "@/components/welcome/scenes/OriginScenes";
 import { Showcase } from "@/components/welcome/Showcase";
 import { StageStatus } from "@/components/welcome/StageStatus";
 import { PlanCards, paidPlans } from "@/components/welcome/Pricing";
+import { ProDuoHeroBanner } from "@/components/welcome/ProDuoHeroBanner";
+import { ConceptPreviewer } from "@/components/welcome/ConceptPreviewer";
+import { AgentCapabilitiesStrip } from "@/components/welcome/AgentCapabilitiesStrip";
+import { ToolStackAnchor } from "@/components/welcome/ToolStackAnchor";
+import { getStripeSettings } from "@/lib/admin/stripe";
 import { EarlyAccess } from "@/components/welcome/early/EarlyAccess";
 import { Tracker, TrackSection } from "@/components/welcome/early/track";
 import { publicBuilder } from "@/components/welcome/builder";
@@ -76,7 +81,7 @@ function Action({ href, where, className = "" }: { href: string; where: string; 
 
 export default async function WelcomePage() {
   await connection(); // the plan catalogue is read per request, not frozen at build time
-  const [example, levels, voice, builder] = await Promise.all([exampleData(), publicLevels(), publicVoiceovers(), publicBuilder()]);
+  const [example, levels, voice, builder, stripe] = await Promise.all([exampleData(), publicLevels(), publicVoiceovers(), publicBuilder(), getStripeSettings()]);
   const story = storyData(example);
   const plans = paidPlans(levels.levels, levels.showPrices);
   const faq = questions(plans);
@@ -135,6 +140,9 @@ export default async function WelcomePage() {
                 </a>
               </div>
               <HeroStage idea={story.origin.idea} facts={story.hero} product={story.product} />
+            </div>
+            <div className={WRAP}>
+              <ProDuoHeroBanner />
             </div>
           </section>
         </TrackSection>
@@ -199,6 +207,8 @@ export default async function WelcomePage() {
                 ))}
               </ul>
               <Action href="#early-access-hero" where="get" className="mt-5" />
+              <ConceptPreviewer />
+              <AgentCapabilitiesStrip />
             </div>
           </section>
         </TrackSection>
@@ -242,10 +252,11 @@ export default async function WelcomePage() {
                 </div>
                 <EarlyAccess placement="pricing" />
               </div>
+              <ToolStackAnchor />
               {plans.length ? (
                 <>
                   <h3 className={`mt-12 ${H3}`}>{PRICING.plansTitle}</h3>
-                  <PlanCards plans={plans} href="#early-access-pricing" />
+                  <PlanCards plans={plans} href="#early-access-pricing" stripeConfigured={stripe.configured} />
                 </>
               ) : null}
               <p className="mt-6 flex max-w-[80ch] items-start gap-2.5 text-[15px] leading-relaxed text-secondary">

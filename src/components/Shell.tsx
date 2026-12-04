@@ -8,7 +8,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, BookOpen, ChartNoAxesGantt, BookText, ChevronRight, FileText, FolderOpen, Gauge, GitBranch, LayoutList, Link2, ListChecks, Menu, MessagesSquare, Moon, PenLine, Plug, Plus, Printer, Settings, Sun, X } from "lucide-react";
+import { Activity, BookOpen, Bot, ChartNoAxesGantt, BookText, ChevronRight, FileText, FolderOpen, Gauge, GitBranch, LayoutList, Link2, ListChecks, Menu, MessagesSquare, Moon, PenLine, Plug, Plus, Printer, Settings, Sun, X } from "lucide-react";
 import { ProjectContext } from "@/lib/client";
 import { messageOf, queries } from "@/lib/queries";
 import { sectionsFor } from "@/lib/productTypes";
@@ -21,7 +21,7 @@ import { useAdminAccess } from "@/lib/admin/client";
 const KEY = "c2r.project";
 /** which sidebar groups the person opened or closed by hand; a group not listed follows its default */
 const NAV_KEY = "c2r.nav";
-const WHOLE = ["/status", "/story", "/files", "/chat", "/process", "/plan", "/drafts", "/optimise", "/traceability", "/activity", "/report"];
+const WHOLE = ["/status", "/story", "/files", "/chat", "/process", "/plan", "/drafts", "/agents", "/optimise", "/traceability", "/activity", "/report"];
 const WORKBENCH = ["/integrations", "/admin", "/printers"];
 
 function readNav(): Record<string, boolean> {
@@ -83,7 +83,7 @@ export function Shell({ children, auth2 = false }: { children: React.ReactNode; 
   // The public welcome page (/welcome, /welcome/early) is for visitors who are not signed in, so it gets no sidebar either.
   // The new sign-in's screens (/auth/...) are for people who are not signed in to the shell, so they are bare while
   // AUTH2 is on. With it off they do not exist, and their "not found" page has the shell like any other.
-  const bare = path === "/sign-in" || path === "/welcome" || path.startsWith("/welcome/") || path.startsWith("/p/") || (auth2 && path.startsWith("/auth/"));
+  const bare = path === "/sign-in" || path === "/welcome" || path.startsWith("/welcome/") || path.startsWith("/builds/") || path.startsWith("/p/") || (auth2 && path.startsWith("/auth/"));
   return bare ? <>{children}</> : <AppShell>{children}</AppShell>;
 }
 
@@ -228,6 +228,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
                 <Link href="/process" className={link("/process", pathname === "/process")}><ListChecks className="h-3.5 w-3.5" aria-hidden /> Process</Link>
                 <Link href="/plan" className={link("/plan", pathname === "/plan")}><GitBranch className="h-3.5 w-3.5" aria-hidden /> Order of operations</Link>
                 <Link href="/drafts" className={link("/drafts", pathname === "/drafts")}><PenLine className="h-3.5 w-3.5" aria-hidden /> Drafts</Link>
+                <Link href="/agents" className={link("/agents", pathname === "/agents")}><Bot className="h-3.5 w-3.5" aria-hidden /> Agents</Link>
                 <Link href="/optimise" className={link("/optimise", pathname === "/optimise")}><Gauge className="h-3.5 w-3.5" aria-hidden /> Optimise</Link>
                 <Link href="/traceability" className={link("/traceability", pathname === "/traceability")}><Link2 className="h-3.5 w-3.5" aria-hidden /> Traceability</Link>
                 <Link href="/activity" className={link("/activity", pathname === "/activity")}><Activity className="h-3.5 w-3.5" aria-hidden /> Activity</Link>

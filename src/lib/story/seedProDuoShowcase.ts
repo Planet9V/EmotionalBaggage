@@ -27,7 +27,7 @@ import {
 export const PRO_DUO_CONCEPT_NAME = "Baggage Claims Pro Duo (Unit A + Unit B)";
 export const PRO_DUO_ONE_LINER =
   "A motion- and grip-reactive audio Pro Duo: Carry-On Pro handle pod (Unit A) and Baggage Tag Sidekick (Unit B) that swap heckling banter over BLE 5.0.";
-export const PRO_DUO_SHOWCASE_EVENT = "seed.pro_duo_showcase_v4";
+export const PRO_DUO_SHOWCASE_EVENT = "seed.pro_duo_showcase_v5";
 
 const PRO_DUO_ASSETS_DIR = join("seed", "concepts", "baggage-claims", "pro-duo");
 
@@ -688,6 +688,11 @@ async function cleanupLegacyMk1SeedRows(c: PoolClient, projectId: string): Promi
            'TikTok Shop',
            'Amazon',
            'Airport gift-shop wholesale',
+           'Amazon FBA',
+           'Kickstarter early bird',
+           'Kickstarter standard',
+           'DTC site / TikTok Shop',
+           'Wholesale (airport / gift retail)',
            '1 unit (prototype)',
            '100 units (first small run)',
            '1,000 units'

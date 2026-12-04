@@ -52,6 +52,8 @@ export function isPublicPath(pathname: string): boolean {
   // Short tracked links (src/app/l/[code]/route.ts): a visitor to a campaign link has no session.
   // The handler redirects only to a destination a signed-in user saved, and stores no personal data.
   if (pathname.startsWith("/l/") && !pathname.slice(3).includes("/") && pathname.length > 3) return true;
+  // Programmatic hardware build teardown pages (src/app/builds/[slug]/page.tsx): read-only showcase artifacts.
+  if (pathname.startsWith("/builds/") && !pathname.slice(8).includes("/") && pathname.length > 8 && !pathname.includes("..")) return true;
   if (PUBLIC_FILES.has(pathname)) return true;
   // Files from public/: a file name with an extension inside one of its folders, nothing else.
   const parts = pathname.split("/");
