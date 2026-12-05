@@ -1,96 +1,105 @@
 # System context
 
-Shipwright (the workbench), the people who use it, and the outside systems it touches. This is the top level of the C4 model: people and systems, not technologies.
+Shipwright, the people who interact with it, and the external systems it connects to. This is the top level of the C4 model: actors and system boundaries.
 
 ## Overview
 
-**In one sentence:** Shipwright is a self-hosted workbench that takes a product concept from idea to sales through one uniform set of stages.
+**In one sentence:** Shipwright is a hosted hardware concept-to-realization workbench that takes a physical product from initial concept and engineering verification through unit economics, marketing, and live sales.
 
-**In more detail:** a person records a concept, has it challenged, researches it, designs it (parts, wiring, layout, 3D model), builds a prototype (sourcing, printing, soldering, assembly, tests), and then plans production, marketing and sales. Everything is stored in one database and can be reported. It runs on the owner's own machine in Docker.
+**In more detail:** Makers, founders, and small product teams use Shipwright across seven connected stages—Concept, Research, Design, Prototype, Production, Marketing, and Sales—backed by PostgreSQL with pgvector, an order-of-operations and wire-routing Python planner, optional OrcaSlicer 3D slicing, an optional TwinScan Hardware Engine bridge, Dual-Fleet AI Agents, Stripe billing, and `eigenia.nl` transactional email. Public visitors explore the worked flagship example (**Baggage Claims Pro Duo**, Unit A + Unit B), inspect the public hardware teardown (`/builds/baggage-claims-pro-duo`), read the legal policies (`/legal/terms`, `/legal/privacy`, `/legal/refunds`), and subscribe via Stripe Checkout.
 
 ## People
 
 | Person | Who they are | What they want | What they use |
 |---|---|---|---|
-| Product owner | The person with the concept. Today the only user. | To get from an idea to a product on sale, with each step recorded. | Every stage, the order of operations, the report. |
-| Builder | Whoever assembles the prototype; may be the same person. | To know what to buy, print, solder and assemble, in what order. | Sourcing, 3D printing, the build sheet, assembly, tests. |
-| Administrator | Whoever installs and maintains it; may be the same person. | A running install, working connections, backups. | Settings, Integrations. The Admin area is planned. |
-| Developer | Whoever changes the code. | To add sections, fields and integrations safely. | The code, the tests, these pages. |
+| Visitor / Buyer | A prospective customer browsing public pages signed out. | To evaluate Shipwright through the Baggage Claims Pro Duo showcase and teardown, review legal policies, and subscribe or request early access. | `/welcome`, `/builds/baggage-claims-pro-duo`, `/legal/terms`, `/legal/privacy`, `/legal/refunds`, Stripe Checkout. |
+| Product owner / Maker | A founder or small team building a hardware product. | To take an idea from brief and BOM to zero-ERC schematics, enclosures, landed margins, and launch assets with Dual-Fleet AI assistance. | Stages 1–7, Hardware Studio, Dual-Fleet Agent Studio (`/agents`), Account & Billing (`/account`). |
+| Builder | Whoever sources parts, prints shells, wires units, and runs acceptance tests. | Clear cut lists, virtual assembly guidance, `.3mf` print packs, and pass/fail test matrices. | Sourcing, 3D printing, Wiring and soldering, Virtual Assembly Studio, Builds. |
+| Platform administrator | Whoever operates the deployment and manages accounts, billing, and mail. | To configure Stripe keys/webhooks, plan prices, `eigenia.nl` SMTP, users, workspaces, and monitor funnel conversion. | Admin (`/admin`: Payments, Pricing, Email, Funnel, Users, Workspaces, Audit log). |
+| Developer | Whoever extends the workbench, schemas, agents, and integrations. | Safe typed APIs, domain schemas, unit/integration/E2E tests, and clear service boundaries. | Next.js codebase, Vitest suites, Playwright E2E, Documentation (`/docs`). |
 
-## Outside systems
+## Connected systems
 
-| System | What it provides | Status |
+| System | Role | Integration status |
 |---|---|---|
-| AI model host | Pushes back on the concept and embeds rows for search by meaning. Planned: drafts each stage from the one before. | Built for Ollama, LM Studio and OpenRouter, chosen in Admin; tested against a stand-in, not yet against a real host. |
-| Perplexity | Answers research questions with sources. | Connected, not yet exercised. |
-| 3D printer | Prints the enclosure. | Status only, for OctoPrint and Moonraker. Sending a print is planned for seven printer families. |
-| Slicer (OrcaSlicer) | Turns a 3D file into printer instructions. | Planned. |
-| Amazon and Micro Center shops | Where parts are bought. | Search and cart links only. The app does not order. |
-| Amazon Seller Central | Sales figures and the product listing. | Planned. |
-| X and Instagram | Posts and replies. | Planned. Drafts are kept in the app today. |
+| Stripe | Recurring Maker/Studio subscriptions, `$10 (+500 Credits)` top-ups, Customer Portal, and verified webhooks (`/api/billing/stripe/webhook`). | Live integration via official `stripe` Node SDK (`src/lib/billing/stripeClient.ts`); Test and Live modes configured in **Admin, Payments**. |
+| `eigenia.nl` SMTP mail server | Transactional sign-up confirmations, invitations, password resets, sign-in lock alerts, and billing lifecycle emails (welcome, dunning, Day-1 BOM, Day-7 slice). | Active SMTP sender via `nodemailer` (`src/lib/admin/mail.ts`), configured and tested in **Admin, Email**. |
+| TwinScan Hardware Engine | Interactive 3D PBR assembly, parametric CSG CAD, Snapmaker U1 multi-body `.3mf`, PCB/Gerber, firmware, and multi-device field-test bridge (`hardware.envelope/v2`). | Integrated via HS256 JWT + HMAC-SHA256 webhook bridge (`src/lib/twinscan/client.ts`); gracefully degrades when `TWINSCAN_API_URL` is unset. |
+| AI model hosts & Perplexity | Reasoning/embedding models (OpenRouter, Ollama, LM Studio) for Chat, Drafting, Review, and vector search; Perplexity for cited research and sourcing checks. | Configured in **Admin, AI models** and **All keys**; tested with stand-ins and live provider endpoints. |
+| Planner service (`planner/`) | Python/FastAPI service using NetworkX, Graphviz/WireViz, and OpenSCAD for critical-path scheduling, wire routing, harness diagrams, and YAPP enclosures. | Deployed alongside the web service over private networking (`PLANNER_URL`). |
+| Slicer & 3D printers | Optional OrcaSlicer (`slicer/`) service for server-side slicing; OctoPrint, Moonraker, Bambu, Prusa, Duet, and File-only printer workflows. | Optional container (`SLICER_URL`); manual slice attachment works when no slicer service is deployed. |
+| Sales & marketing channels | Amazon SP-API (read-only orders/totals), X (OAuth 2.0 PKCE posting/mentions), Instagram (posting/comments), and distributor search links. | Configured in **Admin, Sales channels**; all outbound posts and syncs require explicit user action. |
 
 ## Diagram
 
 ```mermaid
-flowchart TB
-  subgraph people [People]
-    owner([Product owner])
-    builder([Builder])
-    admin([Administrator])
+flowchart LR
+  subgraph people ["People"]
+    visitor(["Visitor or Buyer"])
+    maker(["Maker or Builder"])
+    admin(["Platform Admin"])
   end
 
-  wb[["Workbench<br/>seven stages from concept to sales,<br/>everything recorded"]]
-
-  subgraph today [Connected today]
-    ai[AI model host<br/>one provider]
-    pplx[Perplexity]
-    printer[3D printer<br/>status only]
-    shops[Parts shops<br/>links only]
+  subgraph public ["Public Web Surface"]
+    welcome["Welcome & Pricing (/welcome)"]
+    teardown["Public Teardown (/builds/baggage-claims-pro-duo)"]
+    legal["Legal Pages (/legal/terms, /privacy, /refunds)"]
+    events["First-Party Funnel (/api/events)"]
   end
 
-  subgraph planned [Planned]
-    slicer[Slicer]
-    seller[Amazon Seller Central]
-    social[X and Instagram]
+  subgraph core ["Shipwright Platform"]
+    wb["Shipwright Workbench & Hardware Studio"]
+    agents["Dual-Fleet Agent Studio (/agents) & Credits"]
+    db[("PostgreSQL + pgvector")]
+    planner["Python Planner (NetworkX, WireViz, OpenSCAD)"]
   end
 
-  owner -->|records, designs, decides| wb
-  builder -->|follows the build sheet| wb
-  admin -->|configures| wb
-  wb -->|asks for a review| ai
-  wb -->|asks questions| pplx
-  wb -->|reads status| printer
-  owner -->|buys parts through links| shops
-  wb -.-> slicer
-  wb -.-> seller
-  wb -.-> social
+  subgraph external ["External Services"]
+    stripe["Stripe (Checkout, Portal, Webhooks)"]
+    smtp["eigenia.nl SMTP Mail"]
+    twinscan["TwinScan Hardware Engine (CAD, .3mf, Field Tests)"]
+    ai["OpenRouter / Ollama / Perplexity"]
+    channels["Printers, Slicer, Amazon SP, X, Instagram"]
+  end
+
+  visitor -->|"browses & reads"| welcome
+  visitor -->|"inspects Pro Duo"| teardown
+  visitor -->|"reads policies"| legal
+  welcome -->|"DNT-respecting events"| events
+  teardown -->|"teardown_view events"| events
+  events -->|"stores counts"| db
+
+  maker -->|"designs, builds & runs agents"| wb
+  maker -->|"launches Fleet A & B drafts"| agents
+  admin -->|"manages plans, keys, users & funnel"| wb
+
+  wb -->|"reads & persists"| db
+  agents -->|"atomic credit debit & runs"| db
+  wb -->|"build order, routing & YAPP"| planner
+  wb -->|"Checkout, Top-Ups & Portal"| stripe
+  stripe -->|"signed webhooks (/api/billing/stripe/webhook)"| wb
+  wb -->|"confirmations, alerts & lifecycle mail"| smtp
+  wb -->|"HS256 JWT & HMAC webhooks"| twinscan
+  wb -->|"completions, embeddings & citations"| ai
+  wb -->|"prints & explicit channel actions"| channels
 ```
 
-Solid lines work today. Dotted lines are planned.
+## Key user and system journeys
 
-## Journeys
+**Visitor to subscriber**
 
-**Product owner, new concept**
+1. Opens `/welcome` (with `DNT` / `Sec-GPC` honored by `/api/events`), toggles Monthly or Annual pricing, and inspects the **Baggage Claims Pro Duo** showcase.
+2. Opens the public hardware teardown at `/builds/baggage-claims-pro-duo` and reviews `/legal/terms`, `/legal/privacy`, and `/legal/refunds`.
+3. Clicks **Maker** or **Studio** to complete **Stripe Checkout**; Stripe notifies `/api/billing/stripe/webhook`, activates the subscription, allocates monthly AI credits, and triggers a welcome email over `eigenia.nl` SMTP.
 
-1. Starts the wizard and gives the concept a name.
-2. Fills in the brief and asks the reviewer to challenge it.
-3. Lays out the decisions and makes the first ones.
-4. Enters parts, places them, and wires them.
-5. Reads the order of operations and the report.
+**Maker & Dual-Fleet Agents**
 
-**Builder, first prototype**
+1. Opens or clones **Baggage Claims Pro Duo** (Unit A + Unit B) and works inside **Hardware Studio** (`/s/design/studio`) with TwinScan `hardware.envelope/v2` sync and **Virtual Assembly Studio**.
+2. Opens **Dual-Fleet Agent Studio** (`/agents`) to run Fleet B engineering audits or Fleet A growth/SEO/lifecycle drafts, approving or rejecting each staged output in the HITL queue.
+3. Monitors remaining monthly credits or buys `$10 (+500 Credits)` top-ups and opens the Stripe Customer Portal from `/account`.
 
-1. Opens Sourcing and buys the parts through the links.
-2. Generates the enclosure file and prints it.
-3. Works down the build sheet, ticking each wire.
-4. Follows the assembly steps and records the test results.
+**Platform administrator**
 
-**Administrator, install**
-
-1. Copies the settings file and starts the containers.
-2. Opens Integrations to see what is connected.
-3. Adds keys for the services wanted and restarts.
-
-## Related pages
-
-The developer guide covers the containers and the code layout.
+1. Signs in via Better Auth (`AUTH2`), configures Stripe keys/webhook secret in **Admin, Payments**, and clicks **Sync Plans to Stripe** in **Admin, Pricing and tiers**.
+2. Configures `eigenia.nl` SMTP in **Admin, Email** and verifies delivery with **Send test message**.
+3. Monitors **Subscribers**, **Funnel** conversion metrics (`Visits`, `Checkout & teardown conversion`, `retentionDays`), **Users**, **Workspaces**, and the append-only **Audit log**.

@@ -1,0 +1,192 @@
+{
+  "title": "Shipwright Engineering & Operations Wiki",
+  "description": "Hierarchical engineering, operations, billing, and subsystem reference for Shipwright (EmotionalBaggage), organized from onboarding guides down to verified source modules.",
+  "generatedFor": "Shipwright (EmotionalBaggage)",
+  "items": [
+    {
+      "title": "Onboarding",
+      "name": "onboarding",
+      "prompt": "Start here to orient new senior engineers, contributors, and operators across Shipwright's architecture (`src/lib/menu.ts:81`, `src/lib/db.ts:38`, `src/proxy.ts:15`), local test environment (`vitest.config.mts:9`, `docker-compose.yml:6`), and live production handover.",
+      "children": [
+        {
+          "title": "Principal-Level Guide",
+          "name": "principal-onboarding",
+          "docSlug": "principal-onboarding",
+          "prompt": "Master Shipwright's core architectural insight—polymorphic PostgreSQL `items` JSONB store (`migrations/0001_baseline.sql:14`, `src/lib/menu.ts:81`) paired with `hardware.envelope/v2` (`src/lib/twinscan/client.ts:14`, `src/lib/twinscan/materialize.ts:45`) and strict server/proxy boundaries (`src/proxy.ts:15`, `src/lib/api/route.ts:94`)."
+        },
+        {
+          "title": "Zero-to-Hero Learning Path",
+          "name": "zero-to-hero",
+          "docSlug": "zero-to-hero",
+          "prompt": "Ramp up from Python/FastAPI (`planner/main.py:23`) to TypeScript, Next.js 16 App Router (`src/app/layout.tsx:13`), React 19, Tailwind CSS v4, `pg` pools (`src/lib/db.ts:38`), the 7-stage workbench (`src/lib/menu.ts:81`), Vitest (`vitest.config.mts:9`), Playwright (`playwright.config.ts:14`), and 40+ domain terms."
+        },
+        {
+          "title": "Project Handover & Operations",
+          "name": "handover",
+          "docSlug": "handover",
+          "prompt": "Review live production operational posture, Railway environment wiring (`.env.example:1`), two-role PostgreSQL setup (`src/lib/auth2/dbRoles.ts:29`), and Stripe/SMTP readiness (`src/lib/admin/stripe.ts:34`, `src/lib/admin/mail.ts:11`)."
+        },
+        {
+          "title": "System Context (C4 Level 1)",
+          "name": "system-context",
+          "docSlug": "system-context",
+          "prompt": "Trace the actors and external integrations around Shipwright: Ollama/LM Studio/OpenRouter (`src/lib/admin/guard.ts:29`), Perplexity, 3D printers (`src/lib/slicing/flow.ts:46`), NetworkX planner (`planner/main.py:88`), and Stripe (`src/lib/billing/stripeClient.ts:47`)."
+        }
+      ]
+    },
+    {
+      "title": "Getting Started & User Operations",
+      "name": "getting-started-user-operations",
+      "prompt": "Navigate the 7-stage product realization workflow (`src/lib/menu.ts:81`), flagship Baggage Claims Pro Duo showcase (`src/lib/story/proDuoContent.ts:47`), Dual-Fleet AI agents (`src/lib/agents/registry.ts:29`), and public launch funnels (`src/app/welcome/page.tsx:83`).",
+      "children": [
+        {
+          "title": "Seven-Stage Workbench Guide",
+          "name": "user-guide",
+          "docSlug": "user",
+          "prompt": "Follow a product from Concept (`src/lib/menu.ts:83`) and Research (`src/lib/menu.ts:160`) through Design, Prototype, Production, Marketing, and Sales (`src/lib/menu.ts:523`), including polymorphic view mapping via `storeKey()` (`src/lib/menu.ts:572`).",
+          "children": [
+            {
+              "title": "Baggage Claims Pro Duo Showcase",
+              "name": "pro-duo-showcase",
+              "prompt": "Inspect the canonical dual-unit flagship hardware data (`src/lib/story/proDuoContent.ts:47`), BLE 5.0 proximity hysteresis engine (`src/lib/hardware-studio/duoProximity.ts:50`), and public teardown page (`src/app/builds/[slug]/page.tsx:39`)."
+            },
+            {
+              "title": "Traceability & Order of Operations",
+              "name": "traceability-and-plan",
+              "prompt": "Trace bidirectional requirement/BOM/test links (`src/app/api/items/[id]/route.ts:89`, `src/app/api/projects/[id]/items/route.ts:55`) and topological wave scheduling (`src/lib/plan.ts:49`, `planner/main.py:88`)."
+            }
+          ]
+        },
+        {
+          "title": "Dual-Fleet AI Agents & Credits",
+          "name": "dual-fleet-agents",
+          "prompt": "Inspect Fleet B hardware agents and Fleet A HITL growth agents (`src/lib/agents/registry.ts:29`), atomic credit debiting (`src/lib/billing/subscriptions.ts:286`), draft staging (`src/lib/agents/runner.ts:66`), and execution APIs (`src/app/api/agents/runs/route.ts:40`)."
+        },
+        {
+          "title": "Public Welcome, Early Access & Legal",
+          "name": "welcome-and-legal",
+          "prompt": "Examine the public conversion surface (`src/app/welcome/page.tsx:83`), Founding-50 advisory-locked seat queue (`src/lib/accessRequests/places.ts:50`, `src/app/welcome/early/page.tsx:22`), and typed legal pages (`src/lib/legal/policies.ts:69`, `src/app/legal/terms/page.tsx:24`)."
+        },
+        {
+          "title": "Code Use & Licensing Attestation",
+          "name": "code-use",
+          "docSlug": "code-use",
+          "prompt": "Audit third-party npm packages (`package.json:18`), bundled OpenSCAD YAPP_Box (`planner/enclosure.py:28`), and licensed UI primitives (`src/components/docs/DocBody.tsx:1`, `src/components/docs/Mermaid.tsx:59`)."
+        }
+      ]
+    },
+    {
+      "title": "Billing, Admin & Platform Operations",
+      "name": "billing-admin-platform-operations",
+      "prompt": "Operate Stripe subscriptions and credit top-ups (`src/lib/billing/stripeClient.ts:47`), Admin controls (`src/lib/admin/guard.ts:28`), first-party privacy funnel reporting (`src/lib/events/store.ts:173`), and Railway/Docker deployments (`docker-compose.yml:6`).",
+      "children": [
+        {
+          "title": "Stripe Billing, Plans & Subscriptions",
+          "name": "billing-stripe",
+          "docSlug": "billing-stripe",
+          "prompt": "Configure Maker ($20/mo | $192/yr) and Studio ($40/mo | $384/yr) plans (`src/lib/admin/planSchema.ts:72`), 1-click Sync Plans to Stripe (`src/lib/billing/stripeSync.ts:45`), webhooks (`src/app/api/billing/stripe/webhook/route.ts:29`), and $10 top-ups (`src/app/api/billing/topup/route.ts:23`).",
+          "children": [
+            {
+              "title": "Plan Catalogue & Stripe Sync",
+              "name": "plan-catalogue-sync",
+              "prompt": "Inspect validated plan storage (`src/lib/admin/plans.ts:15`, `src/app/api/admin/plans/route.ts:30`), idempotent Stripe Product/Price sync (`src/app/api/admin/plans/sync-stripe/route.ts:12`), and Admin UI triggers (`src/components/admin/PricingTab.tsx:261`)."
+            },
+            {
+              "title": "Checkout, Portal & Credit Ledger",
+              "name": "checkout-portal-ledger",
+              "prompt": "Trace subscription checkout (`src/app/api/billing/checkout/route.ts:30`), optimistic return sync (`src/app/api/billing/checkout-status/route.ts:11`), Customer Portal (`src/app/api/billing/portal/route.ts:11`), and `BillingCard` UI (`src/app/account/BillingCard.tsx:24`)."
+            },
+            {
+              "title": "Webhook Idempotency & Lifecycle Mail",
+              "name": "webhook-idempotency-mail",
+              "prompt": "Verify HMAC signature checks (`src/lib/billing/stripeClient.ts:80`), advisory event claims (`src/lib/billing/subscriptions.ts:223`, `migrations/0047_billing_and_agents.sql:19`), and SMTP lifecycle emails (`src/lib/billing/lifecycleEmail.ts:31`)."
+            }
+          ]
+        },
+        {
+          "title": "Platform Admin & Access Controls",
+          "name": "admin-guide",
+          "docSlug": "admin",
+          "prompt": "Manage platform-admin-only capabilities (`src/lib/admin/guard.ts:28`), Stripe credentials (`src/lib/admin/stripe.ts:34`, `src/components/admin/PaymentsTab.tsx:70`), SMTP mail (`src/lib/admin/mail.ts:11`), and `/api/admin/*` endpoints (`src/app/api/admin/payments/route.ts:6`)."
+        },
+        {
+          "title": "First-Party Privacy-Safe Funnel",
+          "name": "first-party-funnel",
+          "prompt": "Audit cookie-free `POST /api/events` ingestion (`src/app/api/events/route.ts:16`), DNT/Sec-GPC & crawler filtering (`src/lib/events/store.ts:20`), email stripping (`src/lib/events/shared.ts:72`), and Admin funnel aggregation (`src/lib/events/store.ts:173`, `src/app/api/admin/funnel/route.ts:10`)."
+        },
+        {
+          "title": "Deploying on Railway & Docker",
+          "name": "railway-deploy",
+          "docSlug": "railway",
+          "prompt": "Deploy Shipwright across Postgres+pgvector, Next.js web, and Python planner containers (`docker-compose.yml:6`, `.env.example:1`), and verify container readiness via `/api/health` (`src/app/api/health/route.ts:9`)."
+        }
+      ]
+    },
+    {
+      "title": "Architecture & Subsystems Deep Dive",
+      "name": "architecture-subsystems",
+      "prompt": "Explore the internals of Shipwright's codebase (`src/lib/api/route.ts:9`), PostgreSQL schema & pgvector search (`src/lib/db.ts:76`), Hardware Studio & TwinScan bridge (`src/lib/twinscan/client.ts:14`), electrical checks (`src/lib/parts/erc.ts:31`), and Python planner (`planner/main.py:88`).",
+      "children": [
+        {
+          "title": "Developer Architecture & API Guard",
+          "name": "developer-guide",
+          "docSlug": "developer",
+          "prompt": "Understand the `route()` wrapper (`src/lib/api/route.ts:94`), Zod domain schemas (`src/lib/domain/schemas.ts:19`), SSRF-safe outbound `safeFetch()` (`src/lib/net/outbound.ts:33`), and client query caching (`src/lib/queries.ts:43`).",
+          "children": [
+            {
+              "title": "Auth, Proxy & Dual DB Roles",
+              "name": "auth-proxy-roles",
+              "prompt": "Trace optimistic Next.js 16 proxy checks (`src/proxy.ts:15`), `isPublicPath` allowlisting (`src/app/sign-in/shared.ts:46`), Better Auth cutover (`src/lib/auth2/config.ts:54`, `src/lib/auth2/server.ts:26`), and `DATABASE_APP_URL` least-privilege grants (`src/lib/auth2/dbRoles.ts:29`)."
+            }
+          ]
+        },
+        {
+          "title": "PostgreSQL Schema & Polymorphic Items",
+          "name": "database-design",
+          "docSlug": "database",
+          "prompt": "Examine the polymorphic `items` JSONB store and `files.bytes` storage (`migrations/0001_baseline.sql:14`), two-pool execution (`src/lib/db.ts:38`, `src/lib/db.ts:325`), and billing/agent migrations (`migrations/0047_billing_and_agents.sql:4`)."
+        },
+        {
+          "title": "Hardware Studio & Envelope v2 Bridge",
+          "name": "hardware-studio-envelope",
+          "prompt": "Dive into `hardware.envelope/v2` contracts (`src/lib/twinscan/client.ts:104`), transactional materialization into Shipwright items/files (`src/lib/twinscan/materialize.ts:45`), 1:1 concept linking (`src/lib/twinscan/link.ts:68`), and workspace-scoped proxy routing (`src/app/api/integrations/twinscan/proxy/[...path]/route.ts:24`, `src/lib/twinscan/workspace.ts:17`).",
+          "children": [
+            {
+              "title": "Hardware Studio UI & Pro Duo Proximity",
+              "name": "hardware-studio-ui",
+              "prompt": "Inspect Hardware Studio client models (`src/lib/hardware-studio/api.ts:10`), BLE proximity state machine (`src/lib/hardware-studio/duoProximity.ts:50`), and Envelope v2 unit economics rollups (`src/lib/twinscan/economics.ts:29`)."
+            },
+            {
+              "title": "Envelope Sync & Audit Endpoint",
+              "name": "envelope-sync-endpoint",
+              "prompt": "Inspect `GET`/`POST` `/api/integrations/twinscan/envelope` validation, 409 conflict handling, and `audit_log` recording (`src/app/api/integrations/twinscan/envelope/route.ts:32`)."
+            }
+          ]
+        },
+        {
+          "title": "Wiring Model & Electrical Checks (ERC)",
+          "name": "wiring-model",
+          "docSlug": "wiring",
+          "prompt": "Study deterministic electrical rule checking (`src/lib/parts/erc.ts:31`), pin/bus validation, and Steiner-tree 3D enclosure wire routing (`planner/routing.py:1`)."
+        },
+        {
+          "title": "NetworkX Planner & YAPP_Box CAD",
+          "name": "planner-and-cad",
+          "prompt": "Inspect FastAPI/NetworkX critical-path and SCC cycle blocking (`planner/main.py:69`, `src/app/api/projects/[id]/plan/route.ts:17`), OpenSCAD `YAPP_Box` STL generation (`planner/enclosure.py:1`, `planner/main.py:186`), and slicing state transitions (`src/lib/slicing/flow.ts:46`)."
+        },
+        {
+          "title": "pgvector Binary-Quantized Search",
+          "name": "vector-search",
+          "docSlug": "vector-search",
+          "prompt": "Understand 4,096-dim vector storage (`src/lib/db.ts:87`), `binary_quantize` bit-scan re-ranking (`src/lib/ai/embeddings.ts:47`), and unified text/meaning search (`src/app/api/search/route.ts:13`)."
+        },
+        {
+          "title": "Visual System & Documentation UI",
+          "name": "visual-system",
+          "docSlug": "visual-system",
+          "prompt": "Review Eigenia Tailwind v4 design tokens, app shell (`src/components/Shell.tsx:40`), and static Markdown/Mermaid rendering (`src/lib/docs.ts:5`, `src/components/docs/DocBody.tsx:50`, `src/components/docs/Mermaid.tsx:59`)."
+        }
+      ]
+    }
+  ]
+}
