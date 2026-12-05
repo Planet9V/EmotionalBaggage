@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { isPlatformAdmin } from "@/lib/admin/guard";
 import { ITEM_COLS, logEventIn, q, tx, type ItemRow } from "@/lib/db";
-import { body, route } from "@/lib/api/route";
+import { body, route, sessionOf } from "@/lib/api/route";
+import { assertConceptQuota } from "@/lib/billing/subscriptions";
 import { defaultStatus, newProject } from "@/lib/api/schemas";
 import { archivedFilter, CONCEPT_SELECT, insertConcept, loadConcept, productTypeField, toConcept, type ConceptRow } from "@/lib/api/concepts";
 import { DEFAULT_PRODUCT_TYPE } from "@/lib/productTypes";
@@ -25,6 +27,9 @@ export const GET = route(async (req?: Request) => {
 const createConcept = newProject.extend({ productType: productTypeField.optional() });
 
 export const POST = route(async (req: Request) => {
+  const session = sessionOf(req);
+  const admin = await isPlatformAdmin(req);
+  await assertConceptQuota(`user:${session.username}`, admin);
   const b = await body(req, createConcept);
   for (const it of b.items ?? []) { assertNewClaim(it); assertNewPrintJob(it); }
   const oneLiner = b.oneLiner ?? "";

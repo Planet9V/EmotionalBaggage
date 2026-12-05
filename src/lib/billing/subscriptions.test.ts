@@ -33,7 +33,7 @@ vi.mock("@/lib/admin/plans", () => ({
 }));
 
 import { buildLifecycleEmail } from "./lifecycleEmail";
-import { claimStripeWebhookEvent, consumeCredits, currentPeriodYm, getCreditSummary } from "./subscriptions";
+import { claimStripeWebhookEvent, consumeCredits, currentPeriodYm, getCreditSummary, grantBonusCredits } from "./subscriptions";
 
 describe("billing subscriptions & credit metering", () => {
   beforeEach(() => {
@@ -70,6 +70,16 @@ describe("billing subscriptions & credit metering", () => {
     expect(summary.limit).toBe(2000);
     expect(summary.used).toBe(120);
     expect(summary.remaining).toBe(1880);
+  });
+
+  it("records bonus credits and counts them toward effective monthly balance", async () => {
+    mockQ.mockResolvedValueOnce([]).mockResolvedValueOnce([{ used: 490, bonus: 500 }]);
+    const added = await grantBonusCredits("user:demo", 500, "Stripe AI Credit Top-Up (+500)");
+    expect(added).toBe(500);
+    const summary = await getCreditSummary("user:demo", "maker");
+    expect(summary.limit).toBe(1000);
+    expect(summary.used).toBe(490);
+    expect(summary.remaining).toBe(510);
   });
 
   it("deduplicates Stripe webhook event IDs", async () => {

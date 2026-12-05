@@ -22,6 +22,7 @@ import type { PlanCatalogue, LimitKey } from "@/lib/admin/planSchema";
 import type { EnvLine } from "@/lib/admin/environment";
 import type { SignInStatus, SignInSummary } from "@/lib/admin/signIn";
 import type { MailSettings, VoiceSettings } from "@/lib/admin/schemas";
+import type { SubscriptionRecord } from "@/lib/billing/subscriptions";
 
 import type { AuditRow } from "@/lib/auditLog";
 import type { ModelChoice } from "@/lib/settings";
@@ -112,6 +113,7 @@ const adminKeys = {
   overview: () => ["admin", "overview"] as const,
   plans: () => ["admin", "plans"] as const,
   payments: () => ["admin", "payments"] as const,
+  subscribers: () => ["admin", "payments", "subscribers"] as const,
   audit: (f: AuditFilters) => ["admin", "audit", f.project ?? "", f.action ?? "", f.hide ?? "", f.q?.trim() ?? ""] as const,
 };
 
@@ -361,6 +363,40 @@ export function useResetPlans() {
     mutationFn: () => api<PlansView>("/api/admin/plans", { method: "DELETE" }),
     onSuccess: (v) => qc.setQueryData(adminKeys.plans(), v),
     onSettled: () => void qc.invalidateQueries({ queryKey: adminKeys.overview() }),
+  });
+}
+
+/** 1-click sync of paid tiers into Stripe Products and recurring Monthly/Annual Prices. */
+export function useSyncPlansToStripe() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api<{
+        ok: boolean;
+        mode: "test" | "live";
+        synced: Array<{
+          key: string;
+          name: string;
+          productId: string;
+          stripePriceMonthly: string;
+          stripePriceYearly: string;
+          created: boolean;
+        }>;
+        catalogue: PlanCatalogue;
+      }>("/api/admin/plans/sync-stripe", { method: "POST" }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: adminKeys.plans() });
+      void qc.invalidateQueries({ queryKey: adminKeys.overview() });
+    },
+  });
+}
+
+/** Active and historical Stripe subscriptions for platform administrators. */
+export function useSubscribers(enabled: boolean) {
+  return useQuery({
+    queryKey: adminKeys.subscribers(),
+    enabled,
+    queryFn: ({ signal }) => api<{ subscribers: SubscriptionRecord[] }>("/api/admin/payments/subscribers", { signal }).then((r) => r.subscribers),
   });
 }
 

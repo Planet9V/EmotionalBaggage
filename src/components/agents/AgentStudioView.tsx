@@ -38,6 +38,7 @@ export function AgentStudioView() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [portalBusy, setPortalBusy] = useState(false);
+  const [topupBusy, setTopupBusy] = useState(false);
 
   const queryKey = ["agent-runs", project?.id ?? ""];
   const runsQuery = useQuery({
@@ -103,6 +104,19 @@ export function AgentStudioView() {
     }
   };
 
+  const buyTopup = async () => {
+    setTopupBusy(true);
+    setError("");
+    try {
+      const res = await api<{ ok: boolean; url: string }>("/api/billing/topup", { method: "POST" });
+      if (res.url) window.location.assign(res.url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to start credit top-up checkout right now.");
+    } finally {
+      setTopupBusy(false);
+    }
+  };
+
   const internalAgents = (data?.agents ?? []).filter((a) => a.fleet === "internal");
   const growthAgents = (data?.agents ?? []).filter((a) => a.fleet === "growth");
 
@@ -151,6 +165,9 @@ export function AgentStudioView() {
                   <Link href="/builds/baggage-claims-pro-duo">
                     View public teardown <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                   </Link>
+                </Button>
+                <Button variant="outline" size="sm" disabled={topupBusy} onClick={() => void buyTopup()}>
+                  {topupBusy ? "Opening checkout..." : "Buy +500 Credits ($10)"}
                 </Button>
                 {data?.subscription?.stripeCustomerId ? (
                   <Button variant="outline" size="sm" disabled={portalBusy} onClick={() => void openPortal()}>

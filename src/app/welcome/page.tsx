@@ -10,6 +10,7 @@ import { OriginScenes } from "@/components/welcome/scenes/OriginScenes";
 import { Showcase } from "@/components/welcome/Showcase";
 import { StageStatus } from "@/components/welcome/StageStatus";
 import { PlanCards, paidPlans } from "@/components/welcome/Pricing";
+import { CheckoutReturnBanner } from "@/components/welcome/CheckoutReturnBanner";
 import { ProDuoHeroBanner } from "@/components/welcome/ProDuoHeroBanner";
 import { ConceptPreviewer } from "@/components/welcome/ConceptPreviewer";
 import { AgentCapabilitiesStrip } from "@/components/welcome/AgentCapabilitiesStrip";
@@ -253,6 +254,7 @@ export default async function WelcomePage() {
                 <EarlyAccess placement="pricing" />
               </div>
               <ToolStackAnchor />
+              <CheckoutReturnBanner />
               {plans.length ? (
                 <>
                   <h3 className={`mt-12 ${H3}`}>{PRICING.plansTitle}</h3>

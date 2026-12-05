@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_STRIP_COPY } from "@/components/welcome/AgentCapabilitiesStrip";
 import { BLUEPRINT_PRESETS, generateBlueprintPreview } from "@/components/welcome/blueprintPreview";
+import { CHECKOUT_RETURN_COPY } from "@/components/welcome/CheckoutReturnBanner";
 import { PREVIEWER_COPY } from "@/components/welcome/ConceptPreviewer";
 import { annualAmountFor } from "@/components/welcome/PlanCardsClient";
 import { PRO_DUO_HERO_COPY } from "@/components/welcome/proDuoHeroData";
@@ -41,9 +42,10 @@ describe("Phase 2 conversion showcase & pricing helpers", () => {
     expect(custom.bomSummary).toContain("I2S");
   });
 
-  it("calculates annual pricing savings cleanly (20% off -> $192 Maker, $384 Studio)", () => {
+  it("calculates annual pricing savings cleanly (custom override or 20% off -> $192 Maker, $384 Studio)", () => {
     expect(annualAmountFor(20)).toBe(192);
     expect(annualAmountFor(40)).toBe(384);
+    expect(annualAmountFor(20, 180)).toBe(180);
     expect(annualAmountFor(0)).toBeNull();
     expect(annualAmountFor(null)).toBeNull();
   });
@@ -54,6 +56,7 @@ describe("Phase 2 conversion showcase & pricing helpers", () => {
       TOOL_STACK_ANCHOR_COPY,
       PREVIEWER_COPY,
       AGENT_STRIP_COPY,
+      CHECKOUT_RETURN_COPY,
       BLUEPRINT_PRESETS,
       generateBlueprintPreview("custom sensor wearable audio box"),
     ])

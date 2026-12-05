@@ -2,6 +2,7 @@
  * PostgreSQL persistence for Stripe subscriptions, idempotent webhook claims, and AI credit metering.
  */
 import { getPlanCatalogue } from "@/lib/admin/plans";
+import { HttpError } from "@/lib/api/route";
 import { q, tx } from "@/lib/db";
 
 export const DEFAULT_MONTHLY_CREDITS: Record<string, number> = {
@@ -246,16 +247,19 @@ export async function claimStripeWebhookEvent(
  */
 export async function getCreditSummary(scopeKey: string, planKey = "maker"): Promise<CreditSummary> {
   const periodYm = currentPeriodYm();
-  const [limit, ledger] = await Promise.all([
+  const [baseLimit, ledger] = await Promise.all([
     monthlyCreditLimit(planKey),
-    q<{ used: string | number }>(
-      `SELECT COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS used
+    q<{ used: string | number; bonus?: string | number }>(
+      `SELECT COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS used,
+              COALESCE(SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END), 0) AS bonus
        FROM ai_credit_ledger
        WHERE scope_key = $1 AND period_ym = $2`,
       [scopeKey, periodYm]
     ),
   ]);
   const used = Math.max(0, Number(ledger[0]?.used ?? 0));
+  const bonus = Math.max(0, Number(ledger[0]?.bonus ?? 0));
+  const limit = baseLimit + bonus;
   return {
     scopeKey,
     planKey,
@@ -287,17 +291,20 @@ export async function consumeCredits(
   agentKey?: string
 ): Promise<{ ok: boolean; summary: CreditSummary }> {
   const periodYm = currentPeriodYm();
-  const limit = await monthlyCreditLimit(planKey);
+  const baseLimit = await monthlyCreditLimit(planKey);
 
   return tx(async (c) => {
     await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`credits:${scopeKey}:${periodYm}`]);
-    const res = await c.query<{ used: string | number }>(
-      `SELECT COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS used
+    const res = await c.query<{ used: string | number; bonus?: string | number }>(
+      `SELECT COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS used,
+              COALESCE(SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END), 0) AS bonus
        FROM ai_credit_ledger
        WHERE scope_key = $1 AND period_ym = $2`,
       [scopeKey, periodYm]
     );
     const used = Math.max(0, Number(res.rows[0]?.used ?? 0));
+    const bonus = Math.max(0, Number(res.rows[0]?.bonus ?? 0));
+    const limit = baseLimit + bonus;
     if (used + credits > limit) {
       return {
         ok: false,
@@ -329,4 +336,73 @@ export async function consumeCredits(
       },
     };
   });
+}
+
+/**
+ * Grants positive bonus credits (such as a one-time +500 AI Credit Top-Up Pack) into the current month.
+ *
+ * Args:
+ *   scopeKey: Workspace or user scope key.
+ *   credits: Positive number of bonus credits to add.
+ *   reason: Human-readable ledger entry description.
+ *
+ * Returns:
+ *   Inserted credit delta.
+ */
+export async function grantBonusCredits(scopeKey: string, credits: number, reason: string): Promise<number> {
+  const positive = Math.max(1, Math.round(credits));
+  await q(
+    `INSERT INTO ai_credit_ledger (scope_key, period_ym, delta, reason, agent_key)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [scopeKey, currentPeriodYm(), positive, reason, "credit_topup"]
+  );
+  return positive;
+}
+
+/**
+ * Lists recent subscriber records for the Admin -> Payments Subscribers view.
+ *
+ * Args:
+ *   limit: Maximum rows returned (default 100).
+ *
+ * Returns:
+ *   Subscription records sorted newest update first.
+ */
+export async function listAllSubscriptions(limit = 100): Promise<SubscriptionRecord[]> {
+  const rows = await q<DbSubRow>(
+    `SELECT id, scope_key, email, stripe_customer_id, stripe_subscription_id,
+            plan_key, billing_interval, status, current_period_end, cancel_at_period_end, updated_at
+     FROM billing_subscriptions
+     ORDER BY updated_at DESC, id DESC
+     LIMIT $1`,
+    [limit]
+  );
+  return rows.map(toRecord);
+}
+
+/**
+ * Enforces the active subscription's non-archived concepts quota before creating a new concept.
+ * Platform administrators bypass this check so administrative maintenance and tests never block.
+ *
+ * Args:
+ *   scopeKey: Workspace or user scope key (`user:...`).
+ *   isAdmin: True if caller is platform administrator.
+ */
+export async function assertConceptQuota(scopeKey: string, isAdmin = false): Promise<void> {
+  if (isAdmin) return;
+  const sub = await getSubscription(scopeKey);
+  const planKey = sub?.status === "active" || sub?.status === "trialing" ? sub.planKey : "maker";
+  const { catalogue } = await getPlanCatalogue();
+  const tier = catalogue.tiers.find((t) => t.key === planKey) ?? catalogue.tiers.find((t) => t.key === "maker");
+  const maxConcepts = tier?.limits.concepts ?? null;
+  if (maxConcepts === null || maxConcepts <= 0) return;
+
+  const countRows = await q<{ n: string }>("SELECT count(*)::text AS n FROM projects WHERE archived_at IS NULL");
+  const activeCount = Number(countRows[0]?.n ?? 0);
+  if (activeCount >= maxConcepts) {
+    throw new HttpError(
+      402,
+      `Your ${tier?.name ?? planKey} plan supports up to ${maxConcepts} active concepts. Upgrade to Studio in /welcome#pricing or archive an older concept.`
+    );
+  }
 }

@@ -288,3 +288,52 @@ export async function createStripePortalSession(
     return_url: returnUrl,
   });
 }
+
+/**
+ * Creates a one-time Stripe Checkout Session (`mode=payment`) to top up monthly AI credits.
+ *
+ * Args:
+ *   settings: Active Stripe settings.
+ *   args: Top-up session parameters (`credits`, `amountCents`, `scopeKey`, URLs, optional `customerEmail`).
+ *
+ * Returns:
+ *   Created Stripe Checkout Session containing hosted `url` and `id`.
+ */
+export async function createCreditTopupCheckoutSession(
+  settings: ActiveStripeSettings,
+  args: {
+    credits: number;
+    amountCents: number;
+    scopeKey: string;
+    successUrl: string;
+    cancelUrl: string;
+    customerEmail?: string | null;
+  }
+): Promise<StripeCheckoutSession> {
+  const credits = Math.max(1, Math.round(args.credits));
+  const amountCents = Math.max(50, Math.round(args.amountCents));
+  return stripeApiRequest<StripeCheckoutSession>(settings, "POST", "/checkout/sessions", {
+    mode: "payment",
+    success_url: args.successUrl,
+    cancel_url: args.cancelUrl,
+    ...(args.customerEmail ? { customer_email: args.customerEmail } : {}),
+    line_items: [
+      {
+        quantity: 1,
+        price_data: {
+          currency: "usd",
+          unit_amount: amountCents,
+          product_data: {
+            name: `Shipwright AI Credit Top-Up (+${credits} credits)`,
+            description: `Adds ${credits} bonus AI agent credits for the current billing month.`,
+          },
+        },
+      },
+    ],
+    metadata: {
+      kind: "credit_topup",
+      credits: String(credits),
+      scopeKey: args.scopeKey,
+    },
+  });
+}

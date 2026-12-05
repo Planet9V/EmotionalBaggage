@@ -14,6 +14,7 @@ export type PaidPlan = {
   what: string;
   includes: string[];
   priceMonthly?: number | null;
+  priceYearly?: number | null;
 };
 
 /** The plans the page sells, with the price each card shows. */
@@ -30,6 +31,7 @@ export function paidPlans(levels: PublicLevel[], showPrices: boolean): PaidPlan[
       what: l.what,
       includes: l.includes,
       priceMonthly: l.priceMonthly,
+      priceYearly: l.priceYearly ?? null,
     }));
 }
 

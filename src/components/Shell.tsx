@@ -175,100 +175,99 @@ function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   const link = (href: string, active: boolean) =>
-    `flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors duration-150 [@media(max-height:800px)]:py-1 ${
-      active ? "bg-dutchOrange/10 font-semibold text-link" : "text-secondary hover:bg-subtle hover:text-primary"
+    `flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors duration-150 [@media(max-height:800px)]:py-1 ${active ? "bg-dutchOrange/10 font-semibold text-link" : "text-secondary hover:bg-subtle hover:text-primary"
     }`;
 
   // rendered in the sidebar and, below 1024 px, in the drawer: each copy has its own control id
   const sidebar = (cid: string) => (
     <>
-          <div className="border-b border-hairline px-4 py-4 [@media(max-height:800px)]:py-2.5">
-            <BrandLink href="/" size={26} textClassName="text-base" />
-            <label className="mt-4 [@media(max-height:800px)]:mt-2 block font-mono text-[10px] uppercase tracking-[0.15em] text-muted" htmlFor={cid}>
-              Concept
-            </label>
-            <NativeSelect
-              id={cid}
-              value={current}
-              onChange={(e) => select(e.target.value)}
-              className="mt-1 bg-canvas"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </NativeSelect>
-            {/* on a short window the two sit side by side, so the list below keeps its room */}
-            <div className="mt-2 flex flex-col [@media(max-height:800px)]:flex-row [@media(max-height:800px)]:items-center [@media(max-height:800px)]:gap-3">
-              <button
-                type="button"
-                onClick={() => router.push("/new")}
-                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-action text-xs font-semibold text-white transition ease-out-soft hover:bg-action-hover active:scale-[0.98] [@media(max-height:800px)]:flex-1"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden /> New concept
-              </button>
-              <Link
-                href="/concepts"
-                aria-current={pathname === "/concepts" ? "page" : undefined}
-                className="mt-2 inline-flex w-full items-center justify-center gap-1.5 text-xs font-medium text-secondary hover:text-link [@media(max-height:800px)]:mt-0 [@media(max-height:800px)]:w-auto [@media(max-height:800px)]:shrink-0"
-              >
-                <LayoutList className="h-3.5 w-3.5" aria-hidden /> All concepts
-              </Link>
-            </div>
-          </div>
+      <div className="border-b border-hairline px-4 py-4 [@media(max-height:800px)]:py-2.5">
+        <BrandLink href="/" size={26} textClassName="text-base" />
+        <label className="mt-4 [@media(max-height:800px)]:mt-2 block font-mono text-[10px] uppercase tracking-[0.15em] text-muted" htmlFor={cid}>
+          Concept
+        </label>
+        <NativeSelect
+          id={cid}
+          value={current}
+          onChange={(e) => select(e.target.value)}
+          className="mt-1 bg-canvas"
+        >
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </NativeSelect>
+        {/* on a short window the two sit side by side, so the list below keeps its room */}
+        <div className="mt-2 flex flex-col [@media(max-height:800px)]:flex-row [@media(max-height:800px)]:items-center [@media(max-height:800px)]:gap-3">
+          <button
+            type="button"
+            onClick={() => router.push("/new")}
+            className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-action text-xs font-semibold text-white transition ease-out-soft hover:bg-action-hover active:scale-[0.98] [@media(max-height:800px)]:flex-1"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden /> New concept
+          </button>
+          <Link
+            href="/concepts"
+            aria-current={pathname === "/concepts" ? "page" : undefined}
+            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 text-xs font-medium text-secondary hover:text-link [@media(max-height:800px)]:mt-0 [@media(max-height:800px)]:w-auto [@media(max-height:800px)]:shrink-0"
+          >
+            <LayoutList className="h-3.5 w-3.5" aria-hidden /> All concepts
+          </Link>
+        </div>
+      </div>
 
-          {/* One scrolling region for everything that can grow; only the theme and the session stay pinned. */}
-          <div className="scroll-shadow min-h-0 flex-1 overflow-y-auto px-2 py-3">
-            <PlatformAdminEntry active={pathname === "/admin"} />
-            <nav aria-label="Whole concept" className="mb-2">
-              <NavGroup {...group(cid, "whole", true)} label="Whole concept">
-                <Link href="/status" className={link("/status", pathname === "/status")}><ChartNoAxesGantt className="h-3.5 w-3.5" aria-hidden /> Status</Link>
-                <Link href="/story" className={link("/story", pathname === "/story")}><BookText className="h-3.5 w-3.5" aria-hidden /> Concept story</Link>
-                <Link href="/chat" className={link("/chat", pathname === "/chat")}><MessagesSquare className="h-3.5 w-3.5" aria-hidden /> Chat</Link>
-                <Link href="/files" className={link("/files", pathname === "/files")}><FolderOpen className="h-3.5 w-3.5" aria-hidden /> Files</Link>
-                <Link href="/process" className={link("/process", pathname === "/process")}><ListChecks className="h-3.5 w-3.5" aria-hidden /> Process</Link>
-                <Link href="/plan" className={link("/plan", pathname === "/plan")}><GitBranch className="h-3.5 w-3.5" aria-hidden /> Order of operations</Link>
-                <Link href="/drafts" className={link("/drafts", pathname === "/drafts")}><PenLine className="h-3.5 w-3.5" aria-hidden /> Drafts</Link>
-                <Link href="/agents" className={link("/agents", pathname === "/agents")}><Bot className="h-3.5 w-3.5" aria-hidden /> Agents</Link>
-                <Link href="/optimise" className={link("/optimise", pathname === "/optimise")}><Gauge className="h-3.5 w-3.5" aria-hidden /> Optimise</Link>
-                <Link href="/traceability" className={link("/traceability", pathname === "/traceability")}><Link2 className="h-3.5 w-3.5" aria-hidden /> Traceability</Link>
-                <Link href="/activity" className={link("/activity", pathname === "/activity")}><Activity className="h-3.5 w-3.5" aria-hidden /> Activity</Link>
-                <Link href="/report" className={link("/report", pathname === "/report")}><FileText className="h-3.5 w-3.5" aria-hidden /> Report</Link>
+      {/* One scrolling region for everything that can grow; only the theme and the session stay pinned. */}
+      <div className="scroll-shadow min-h-0 flex-1 overflow-y-auto px-2 py-3">
+        <PlatformAdminEntry active={pathname === "/admin"} />
+        <nav aria-label="Whole concept" className="mb-2">
+          <NavGroup {...group(cid, "whole", true)} label="Whole concept">
+            <Link href="/status" className={link("/status", pathname === "/status")}><ChartNoAxesGantt className="h-3.5 w-3.5" aria-hidden /> Status</Link>
+            <Link href="/story" className={link("/story", pathname === "/story")}><BookText className="h-3.5 w-3.5" aria-hidden /> Concept story</Link>
+            <Link href="/chat" className={link("/chat", pathname === "/chat")}><MessagesSquare className="h-3.5 w-3.5" aria-hidden /> Chat</Link>
+            <Link href="/files" className={link("/files", pathname === "/files")}><FolderOpen className="h-3.5 w-3.5" aria-hidden /> Files</Link>
+            <Link href="/process" className={link("/process", pathname === "/process")}><ListChecks className="h-3.5 w-3.5" aria-hidden /> Process</Link>
+            <Link href="/plan" className={link("/plan", pathname === "/plan")}><GitBranch className="h-3.5 w-3.5" aria-hidden /> Order of operations</Link>
+            <Link href="/drafts" className={link("/drafts", pathname === "/drafts")}><PenLine className="h-3.5 w-3.5" aria-hidden /> Drafts</Link>
+            <Link href="/agents" className={link("/agents", pathname === "/agents")}><Bot className="h-3.5 w-3.5" aria-hidden /> Agents</Link>
+            <Link href="/optimise" className={link("/optimise", pathname === "/optimise")}><Gauge className="h-3.5 w-3.5" aria-hidden /> Optimise</Link>
+            <Link href="/traceability" className={link("/traceability", pathname === "/traceability")}><Link2 className="h-3.5 w-3.5" aria-hidden /> Traceability</Link>
+            <Link href="/activity" className={link("/activity", pathname === "/activity")}><Activity className="h-3.5 w-3.5" aria-hidden /> Activity</Link>
+            <Link href="/report" className={link("/report", pathname === "/report")}><FileText className="h-3.5 w-3.5" aria-hidden /> Report</Link>
+          </NavGroup>
+        </nav>
+        <nav aria-label="Stages" className="mb-2">
+          <NavGroup {...group(cid, "stages", true)} label="Stages">
+            {sectionsFor((project as { productType?: string } | null)?.productType ?? "").map((st) => (
+              <NavGroup key={st.key} {...group(cid, `stage:${st.key}`, false)} label={st.label} prefix={String(st.n).padStart(2, "0")} sub>
+                {st.sections.filter((s) => !s.href).map((s) => {
+                  const href = `/s/${st.key}/${s.key}`;
+                  return (
+                    <Link key={s.key} href={href} aria-current={pathname === href ? "page" : undefined} className={link(href, pathname === href)}>
+                      {s.label}
+                    </Link>
+                  );
+                })}
               </NavGroup>
-            </nav>
-            <nav aria-label="Stages" className="mb-2">
-              <NavGroup {...group(cid, "stages", true)} label="Stages">
-                {sectionsFor((project as { productType?: string } | null)?.productType ?? "").map((st) => (
-                  <NavGroup key={st.key} {...group(cid, `stage:${st.key}`, false)} label={st.label} prefix={String(st.n).padStart(2, "0")} sub>
-                    {st.sections.filter((s) => !s.href).map((s) => {
-                      const href = `/s/${st.key}/${s.key}`;
-                      return (
-                        <Link key={s.key} href={href} aria-current={pathname === href ? "page" : undefined} className={link(href, pathname === href)}>
-                          {s.label}
-                        </Link>
-                      );
-                    })}
-                  </NavGroup>
-                ))}
-              </NavGroup>
-            </nav>
-            <nav aria-label="Workbench" className="border-t border-hairline pt-2">
-              <NavGroup {...group(cid, "workbench", false)} label="Workbench">
-                <Link href="/integrations" className={link("/integrations", pathname === "/integrations")}><Plug className="h-3.5 w-3.5" aria-hidden /> Integrations</Link>
-                <Link href="/admin" className={link("/admin", pathname === "/admin")}><Settings className="h-3.5 w-3.5" aria-hidden /> Admin</Link>
-                <Link href="/printers" className={link("/printers", pathname === "/printers")}><Printer className="h-3.5 w-3.5" aria-hidden /> Supported printers</Link>
-                <Link href="/docs" className={link("/docs", pathname.startsWith("/docs"))}><BookOpen className="h-3.5 w-3.5" aria-hidden /> Documentation</Link>
-              </NavGroup>
-            </nav>
-          </div>
+            ))}
+          </NavGroup>
+        </nav>
+        <nav aria-label="Workbench" className="border-t border-hairline pt-2">
+          <NavGroup {...group(cid, "workbench", false)} label="Workbench">
+            <Link href="/integrations" className={link("/integrations", pathname === "/integrations")}><Plug className="h-3.5 w-3.5" aria-hidden /> Integrations</Link>
+            <Link href="/admin" className={link("/admin", pathname === "/admin")}><Settings className="h-3.5 w-3.5" aria-hidden /> Admin</Link>
+            <Link href="/printers" className={link("/printers", pathname === "/printers")}><Printer className="h-3.5 w-3.5" aria-hidden /> Supported printers</Link>
+            <Link href="/docs" className={link("/docs", pathname.startsWith("/docs"))}><BookOpen className="h-3.5 w-3.5" aria-hidden /> Documentation</Link>
+          </NavGroup>
+        </nav>
+      </div>
 
-          <div className="space-y-0.5 border-t border-hairline px-2 py-2 [@media(max-height:800px)]:py-1">
-            <button type="button" onClick={toggleTheme} className={`${link("", false)} w-full`}>
-              {dark ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}
-              {dark ? "Light theme" : "Dark theme"}
-            </button>
-            <SessionControls linkClass={link("", false)} />
-          </div>
-            </>
+      <div className="space-y-0.5 border-t border-hairline px-2 py-2 [@media(max-height:800px)]:py-1">
+        <button type="button" onClick={toggleTheme} className={`${link("", false)} w-full`}>
+          {dark ? <Sun className="h-3.5 w-3.5" aria-hidden /> : <Moon className="h-3.5 w-3.5" aria-hidden />}
+          {dark ? "Light theme" : "Dark theme"}
+        </button>
+        <SessionControls linkClass={link("", false)} />
+      </div>
+    </>
   );
 
   return (

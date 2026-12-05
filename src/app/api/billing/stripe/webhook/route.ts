@@ -3,7 +3,7 @@ import { getStripeSettings } from "@/lib/admin/stripe";
 import { HttpError, route } from "@/lib/api/route";
 import { sendLifecycleEmail } from "@/lib/billing/lifecycleEmail";
 import { verifyStripeWebhookSignature } from "@/lib/billing/stripeClient";
-import { claimStripeWebhookEvent, updateSubscriptionByStripeId, upsertSubscription } from "@/lib/billing/subscriptions";
+import { claimStripeWebhookEvent, grantBonusCredits, updateSubscriptionByStripeId, upsertSubscription } from "@/lib/billing/subscriptions";
 
 type StripeEventPayload = {
   id?: string;
@@ -24,7 +24,7 @@ type StripeEventPayload = {
 };
 
 /**
- * Verified, idempotent Stripe webhook receiver syncing subscriptions and dispatching lifecycle emails.
+ * Verified, idempotent Stripe webhook receiver syncing subscriptions, credit top-ups, and lifecycle emails.
  */
 export const POST = route.open(async (req: Request) => {
   const stripe = await getStripeSettings();
@@ -61,6 +61,15 @@ export const POST = route.open(async (req: Request) => {
 
   if (eventType === "checkout.session.completed") {
     const scopeKey = obj.metadata?.scopeKey || (email ? `email:${email.toLowerCase()}` : `stripe:${obj.id ?? eventId}`);
+    if (obj.metadata?.kind === "credit_topup") {
+      const credits = Number(obj.metadata.credits || 500);
+      const topupClaimKey = obj.id ? `topup:${obj.id}` : `topup:${eventId}`;
+      if (await claimStripeWebhookEvent(topupClaimKey, "credit_topup.granted", { scopeKey, credits })) {
+        await grantBonusCredits(scopeKey, credits, `Stripe AI Credit Top-Up (+${credits})`);
+      }
+      return NextResponse.json({ ok: true, credited: credits });
+    }
+
     await upsertSubscription({
       scopeKey,
       email,

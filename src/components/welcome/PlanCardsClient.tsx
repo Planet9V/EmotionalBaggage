@@ -5,7 +5,10 @@ import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PaidPlan } from "./Pricing";
 
-export function annualAmountFor(monthlyPrice: number | null): number | null {
+export function annualAmountFor(monthlyPrice: number | null, yearlyPrice?: number | null): number | null {
+  if (yearlyPrice !== undefined && yearlyPrice !== null && yearlyPrice > 0) {
+    return Math.round(yearlyPrice);
+  }
   if (monthlyPrice === null || monthlyPrice <= 0) return null;
   return Math.round(monthlyPrice * 12 * 0.8);
 }
@@ -89,7 +92,7 @@ export function PlanCardsClient({
       <ul className="mt-4 grid gap-5 md:grid-cols-2">
         {plans.map((p) => {
           const isMaker = p.key === "maker";
-          const annualTotal = annualAmountFor(p.priceMonthly ?? null);
+          const annualTotal = annualAmountFor(p.priceMonthly ?? null, p.priceYearly ?? null);
           const displayedPrice =
             interval === "year" && annualTotal !== null ? `$${annualTotal}` : p.price;
           const displayedPer = interval === "year" && annualTotal !== null ? "per year" : p.per;

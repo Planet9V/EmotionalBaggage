@@ -6,7 +6,7 @@
 // schema the server uses (src/lib/admin/planSchema.ts), and each problem is shown at its field.
 import { useEffect } from "react";
 import { useFieldArray, useForm, useWatch, type FieldPath } from "react-hook-form";
-import { ArrowDown, ArrowUp, ExternalLink, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +21,7 @@ import { LoadError, LoadingBlocks, SaveError, SavedNote, useFlag } from "@/compo
 import { messageOf } from "@/lib/queries";
 import { moneyOrNull, readMoney } from "@/lib/moneyText";
 import { LIMIT_KEYS, LIMIT_LABEL, planCatalogue, type LimitKey, type PlanCatalogue, type PlanTier } from "@/lib/admin/planSchema";
-import { useAdminAccess, usePlans, useResetPlans, useSavePlans } from "@/lib/admin/client";
+import { useAdminAccess, usePlans, useResetPlans, useSavePlans, useSyncPlansToStripe } from "@/lib/admin/client";
 import { EarlyAccessPanel } from "./EarlyAccessPanel";
 
 type TierForm = {
@@ -118,6 +118,7 @@ function Catalogue() {
 function Editor({ initial, source, problem }: { initial: PlanCatalogue; source: "database" | "built-in"; problem?: string }) {
   const save = useSavePlans();
   const reset = useResetPlans();
+  const syncStripe = useSyncPlansToStripe();
   const canWrite = useAdminAccess().capabilities.plans;
   const [saved, markSaved] = useFlag();
   const form = useForm<Form>({ defaultValues: toForm(initial) });
@@ -256,6 +257,24 @@ function Editor({ initial, source, problem }: { initial: PlanCatalogue; source: 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" size="sm" disabled={save.isPending || !canWrite}>
           {save.isPending ? "Saving…" : "Save the catalogue"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={syncStripe.isPending || !canWrite || formState.isDirty}
+          title={formState.isDirty ? "Save the catalogue before syncing to Stripe" : "Create or reuse Stripe Products and Monthly/Annual Prices"}
+          onClick={() => {
+            syncStripe.mutate(undefined, {
+              onSuccess: (res) => {
+                toast.success(`Synced ${res.synced.length} plan(s) to Stripe (${res.mode} mode).`);
+              },
+              onError: (e) => toast.error(messageOf(e)),
+            });
+          }}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${syncStripe.isPending ? "animate-spin" : ""}`} aria-hidden />
+          {syncStripe.isPending ? "Syncing Stripe…" : "Sync Plans to Stripe"}
         </Button>
         <Button type="button" variant="outline" size="sm" onClick={() => tiers.append({ ...BLANK })} disabled={tiers.fields.length >= 12}>
           <Plus className="h-3.5 w-3.5" aria-hidden /> Add a tier

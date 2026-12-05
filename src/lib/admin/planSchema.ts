@@ -63,33 +63,36 @@ export type PlanCatalogue = z.infer<typeof planCatalogue>;
 
 const NO_LIMITS: Record<LimitKey, number | null> = { concepts: null, members: null, aiCreditsPerMonth: null, storageMb: null, printJobsPerMonth: null };
 
-type SeedTier = Pick<PlanTier, "key" | "name" | "priceMonthly" | "who" | "what" | "includes">;
+type SeedTier = Pick<PlanTier, "key" | "name" | "priceMonthly" | "priceYearly" | "who" | "what" | "includes" | "limits">;
 
 /**
- * The two plans until the admin saves a catalogue. Prices: owner, 22 Nov ("then convert to 20/month and 40 per
- * month"); which is which (Maker $20, Studio $40) and Studio's seats opening after early access are working
- * assumptions recorded in docs/TASKS.md. Limits wait for the owner, so none are set.
+ * The two built-in plans until the admin saves a catalogue: Maker ($20/mo | $192/yr) and Studio
+ * ($40/mo | $384/yr) with practical concept, seat, storage, print, and AI credit allowances.
  */
 const BUILT_IN_TIERS: SeedTier[] = [
   {
     key: "maker",
     name: "Maker",
     priceMonthly: 20,
+    priceYearly: 192,
     who: "Makers and first-time founders",
     what: "One person taking an idea to a prototype and a launch.",
     includes: ["Several concepts", "Monthly AI credits, with top-ups", "Slicing for your printer", "Exports", "Channels: Amazon, X, Instagram"],
+    limits: { concepts: 5, members: 1, aiCreditsPerMonth: 500, storageMb: 1000, printJobsPerMonth: 50 },
   },
   {
     key: "studio",
     name: "Studio",
     priceMonthly: 40,
+    priceYearly: 384,
     who: "Small product firms",
     what: "A team with several products in one shared workspace.",
     includes: ["Everything in Maker", "Team seats, opening after early access", "A shared workspace with roles", "Pooled AI credits", "More concepts and storage"],
+    limits: { concepts: 25, members: 5, aiCreditsPerMonth: 2000, storageMb: 10000, printJobsPerMonth: 250 },
   },
 ];
 
-/** The built-in catalogue: Maker and Studio, prices shown, no limits set. */
+/** The built-in catalogue: Maker and Studio, prices shown, default limits set. */
 export function builtInCatalogue(): PlanCatalogue {
   return {
     showPrices: true,
@@ -99,9 +102,8 @@ export function builtInCatalogue(): PlanCatalogue {
       shown: true,
       paid: true,
       currency: "USD",
-      priceYearly: null,
       action: "request",
-      limits: { ...NO_LIMITS },
+      limits: { ...t.limits },
       stripePriceMonthly: null,
       stripePriceYearly: null,
     })),
@@ -130,6 +132,7 @@ export type PublicLevel = {
   action: PlanTier["action"];
   /** the monthly amount and its currency, for anything that formats it itself; null when not set */
   priceMonthly: number | null;
+  priceYearly?: number | null;
   currency: string;
 };
 export type PublicLevels = { levels: PublicLevel[]; showPrices: boolean };
@@ -151,6 +154,7 @@ export function levelsOf(c: PlanCatalogue): PublicLevels {
         includes: t.includes,
         action: t.action,
         priceMonthly: t.priceMonthly,
+        priceYearly: t.priceYearly,
         currency: t.currency,
       })),
   };

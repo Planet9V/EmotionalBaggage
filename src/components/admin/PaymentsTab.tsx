@@ -7,12 +7,65 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Field } from "@/components/ui/field";
 import { Panel } from "@/components/ui/panel";
 import { LoadError, LoadingBlocks } from "@/components/ui/states";
 import { messageOf } from "@/lib/queries";
-import { usePayments } from "@/lib/admin/client";
+import { usePayments, useSubscribers } from "@/lib/admin/client";
 import { CredentialsTab } from "./CredentialsTab";
+
+function SubscribersPanel({ enabled }: { enabled: boolean }) {
+  const subs = useSubscribers(enabled);
+  if (!enabled) return null;
+  const rows = subs.data ?? [];
+  return (
+    <Panel
+      title="Subscribers"
+      description="Stripe subscriptions and checkout activations synced from Checkout and verified webhooks."
+      actions={<StatusBadge tone={rows.some((r) => r.status === "active") ? "success" : "neutral"}>{rows.length} record{rows.length === 1 ? "" : "s"}</StatusBadge>}
+    >
+      {subs.isPending ? (
+        <LoadingBlocks rows={2} label="Loading Stripe subscribers" />
+      ) : subs.isError ? (
+        <LoadError what="Subscribers" message={messageOf(subs.error)} onRetry={() => void subs.refetch()} />
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-secondary">No subscriptions recorded yet. Complete a Sandbox or Live Checkout on /welcome to see subscribers appear here.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Subscriber / Scope</TableHead>
+                <TableHead>Plan</TableHead>
+                <TableHead>Interval</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Stripe Sub</TableHead>
+                <TableHead>Updated</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((s) => (
+                <TableRow key={s.id}>
+                  <TableCell className="text-xs font-medium text-primary">{s.email ?? s.scopeKey}</TableCell>
+                  <TableCell className="text-xs uppercase text-secondary">{s.planKey}</TableCell>
+                  <TableCell className="text-xs text-secondary">{s.billingInterval}</TableCell>
+                  <TableCell>
+                    <StatusBadge tone={s.status === "active" || s.status === "trialing" ? "success" : s.status === "past_due" ? "warning" : "neutral"}>
+                      {s.status}
+                    </StatusBadge>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted">{s.stripeSubscriptionId ?? "—"}</TableCell>
+                  <TableCell className="text-xs text-muted">{new Date(s.updatedAt).toLocaleDateString()}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </Panel>
+  );
+}
 
 export function PaymentsTab() {
   const pay = usePayments();
@@ -63,10 +116,11 @@ export function PaymentsTab() {
               </Button>
             </div>
           </Field>
-          <p className="text-xs text-muted">The billing workstream answers at this address; until it is built, Stripe&apos;s test events to it are refused.</p>
+          <p className="text-xs text-muted">Shipwright verifies Stripe webhook signatures at this address for subscriptions and AI credit top-ups.</p>
         </div>
       </Panel>
       <CredentialsTab only={["stripe"]} intro={false} />
+      <SubscribersPanel enabled={!p.hidden} />
     </div>
   );
 }
