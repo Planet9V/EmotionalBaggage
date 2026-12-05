@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Cpu, DollarSign, ShieldCheck } from "lucide-react";
-import { BrandLink } from "@/components/brand/ShipwrightMark";
+import { BrandLink, Wordmark } from "@/components/brand/ShipwrightMark";
 import { Button } from "@/components/ui/button";
+import { FOOTER } from "@/components/welcome/content";
+import { TeardownTracker } from "@/components/welcome/TeardownTracker";
+import { Tracker, TrackSection } from "@/components/welcome/early/track";
 import {
   PRO_DUO_COMPLIANCE,
   PRO_DUO_CHANNELS,
@@ -39,15 +42,17 @@ export default async function BuildTeardownPage({ params }: { params: Promise<{ 
 
   return (
     <div className="min-h-[100dvh] bg-canvas text-primary">
+      <Tracker />
+      <TeardownTracker slug={slug} />
       <header className="dark sticky top-0 z-40 border-b border-hairline bg-canvas text-primary">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <BrandLink href="/welcome" size={24} textClassName="text-base" />
           <div className="flex items-center gap-3">
-            <Link href="/welcome" className="inline-flex items-center gap-1.5 text-sm text-secondary hover:text-primary">
+            <Link href="/welcome" data-track="cta:teardown-back" className="inline-flex items-center gap-1.5 text-sm text-secondary hover:text-primary">
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back to showcase
             </Link>
             <Button asChild size="sm">
-              <Link href="/welcome#pricing">
+              <Link href="/welcome#pricing" data-track="cta:teardown-subscribe">
                 Subscribe to build <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
             </Button>
@@ -56,7 +61,8 @@ export default async function BuildTeardownPage({ params }: { params: Promise<{ 
       </header>
 
       <main className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-        <div className="border-b border-hairline pb-8">
+        <TrackSection id="teardown-hero">
+          <div className="border-b border-hairline pb-8">
           <p className="text-xs font-semibold uppercase tracking-wider text-dutchOrange">
             Verified Shipwright Hardware Teardown
           </p>
@@ -78,10 +84,12 @@ export default async function BuildTeardownPage({ params }: { params: Promise<{ 
               </span>
             ))}
           </div>
-        </div>
+          </div>
+        </TrackSection>
 
         {/* Unit A & Unit B Architecture */}
-        <section aria-labelledby="units-heading" className="py-8 border-b border-hairline">
+        <TrackSection id="teardown-units">
+          <section aria-labelledby="units-heading" className="py-8 border-b border-hairline">
           <h2 id="units-heading" className="text-xl font-semibold tracking-tight text-primary">
             Dual-Unit Architecture & Enclosure Specs
           </h2>
@@ -117,11 +125,13 @@ export default async function BuildTeardownPage({ params }: { params: Promise<{ 
               </p>
               <p className="mt-2 text-sm text-secondary">{PRO_DUO_WELCOME_SUMMARY.unitB.audioPower}</p>
             </article>
-          </div>
-        </section>
+            </div>
+          </section>
+        </TrackSection>
 
         {/* Traceability & Acceptance Verification */}
-        <section aria-labelledby="trace-heading" className="py-8 border-b border-hairline">
+        <TrackSection id="teardown-traceability">
+          <section aria-labelledby="trace-heading" className="py-8 border-b border-hairline">
           <h2 id="trace-heading" className="text-xl font-semibold tracking-tight text-primary">
             Requirements & Verification Matrix ({PRO_DUO_REQUIREMENTS.length} / {PRO_DUO_TESTS.length} Linked)
           </h2>
@@ -132,11 +142,13 @@ export default async function BuildTeardownPage({ params }: { params: Promise<{ 
                 <p className="mt-1 text-xs text-secondary">{req.body}</p>
               </div>
             ))}
-          </div>
-        </section>
+            </div>
+          </section>
+        </TrackSection>
 
         {/* Compliance & Unit Economics */}
-        <section aria-labelledby="econ-heading" className="py-8">
+        <TrackSection id="teardown-economics">
+          <section aria-labelledby="econ-heading" className="py-8">
           <div className="grid gap-6 md:grid-cols-2">
             <div className="rounded-2xl border border-hairline bg-surface p-5">
               <h2 id="econ-heading" className="flex items-center gap-2 text-lg font-semibold text-primary">
@@ -182,13 +194,27 @@ export default async function BuildTeardownPage({ params }: { params: Promise<{ 
               </p>
             </div>
             <Button asChild size="lg">
-              <Link href="/welcome#pricing">
+              <Link href="/welcome#pricing" data-track="cta:teardown-plan">
                 Choose your plan <ArrowRight className="h-4 w-4" aria-hidden />
               </Link>
             </Button>
           </div>
-        </section>
+          </section>
+        </TrackSection>
       </main>
+
+      <footer className="dark border-t border-hairline bg-canvas text-primary">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-8 gap-y-3 px-4 py-8 text-[15px] text-muted sm:px-6 lg:px-8">
+          <p className="text-secondary"><Wordmark size={20} textClassName="text-[15px] font-medium" /></p>
+          <p className="max-w-[60ch]">{FOOTER.privacy}</p>
+          <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Link href="/legal/terms" data-track="cta:footer-terms" className="text-secondary hover:text-primary">Terms</Link>
+            <Link href="/legal/privacy" data-track="cta:footer-privacy" className="text-secondary hover:text-primary">Privacy</Link>
+            <Link href="/legal/refunds" data-track="cta:footer-refunds" className="text-secondary hover:text-primary">Refunds</Link>
+            <Link href="/sign-in" data-track="cta:footer-signin" className="text-secondary hover:text-primary">Sign in</Link>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }

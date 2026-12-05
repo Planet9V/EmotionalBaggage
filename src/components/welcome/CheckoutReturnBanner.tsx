@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, CheckCircle2, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { trackOnce } from "@/components/welcome/early/track";
 
 export const CHECKOUT_RETURN_COPY = {
   successTitle: "Subscription confirmed",
@@ -50,6 +51,22 @@ export function CheckoutReturnBanner() {
       return (await res.json()) as CheckoutStatusResponse;
     },
   });
+
+  useEffect(() => {
+    if (isSuccess && statusQuery.data?.ok) {
+      trackOnce(
+        `checkout:complete:${sessionId}`,
+        "checkout_complete",
+        {
+          kind: statusQuery.data?.kind ?? "subscription",
+          plan: statusQuery.data?.subscription?.planKey ?? "",
+        },
+        "pricing"
+      );
+    } else if (isCancelled) {
+      trackOnce("checkout:cancelled", "checkout_cancel", { kind: "subscription" }, "pricing");
+    }
+  }, [isCancelled, isSuccess, sessionId, statusQuery.data?.kind, statusQuery.data?.ok, statusQuery.data?.subscription?.planKey]);
 
   if (!isSuccess && !isCancelled) return null;
 

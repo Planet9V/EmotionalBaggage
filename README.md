@@ -22,6 +22,14 @@ Plus: order of operations (dependency graph and critical path), a printable repo
 - @xyflow/react for the order-of-operations graph
 - PostgreSQL with pgvector; files are stored in PostgreSQL (`files.bytes`), no object store
 - A small Python service using NetworkX computes build order, parallel waves and the critical path
+- Official `stripe` Node SDK (`src/lib/billing/stripeClient.ts`) for subscription Checkout, Customer Portal, credit top-ups, and webhook signature verification
+
+## Billing & Payments
+
+- **SDK & Client (`src/lib/billing/stripeClient.ts`)**: Uses the official `stripe` npm package (`createStripeSdkClient` and `Stripe.webhooks.signature.verifyHeader`) alongside bounded-retry `fetch` helpers (`stripeApiRequest`, up to 3 attempts with `stderr` logging) for Stripe Checkout Sessions, Customer Portal sessions, and catalog sync (`src/lib/billing/stripeSync.ts`).
+- **Configuration (`src/lib/admin/stripe.ts`)**: Reads `publishableKey`, `secretKey`, and `webhookSecret` from Admin -> Payments credentials.
+- **Checkout & Portal Routes**: `/api/billing/checkout` (Maker and Studio monthly/annual subscriptions), `/api/billing/topup` (one-time AI credit top-ups), `/api/billing/checkout-status`, and `/api/billing/portal` (Stripe Customer Portal).
+- **Webhook Flow (`/api/billing/stripe/webhook`)**: Verifies the `Stripe-Signature` header via `verifyStripeWebhookSignature` (`Stripe.webhooks.signature.verifyHeader`), claims events idempotently in PostgreSQL (`claimStripeWebhookEvent`), and updates subscriptions, bonus credits, and lifecycle emails (`src/lib/billing/subscriptions.ts`, `src/lib/billing/lifecycleEmail.ts`).
 
 ## Run
 

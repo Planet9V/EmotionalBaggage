@@ -3,7 +3,7 @@ import { AGENT_STRIP_COPY } from "@/components/welcome/AgentCapabilitiesStrip";
 import { BLUEPRINT_PRESETS, generateBlueprintPreview } from "@/components/welcome/blueprintPreview";
 import { CHECKOUT_RETURN_COPY } from "@/components/welcome/CheckoutReturnBanner";
 import { PREVIEWER_COPY } from "@/components/welcome/ConceptPreviewer";
-import { annualAmountFor } from "@/components/welcome/PlanCardsClient";
+import { annualAmountFor, PLAN_LEGAL_DISCLOSURE } from "@/components/welcome/PlanCardsClient";
 import { PRO_DUO_HERO_COPY } from "@/components/welcome/proDuoHeroData";
 import { TOOL_STACK_ANCHOR_COPY } from "@/components/welcome/ToolStackAnchor";
 
@@ -57,11 +57,30 @@ describe("Phase 2 conversion showcase & pricing helpers", () => {
       PREVIEWER_COPY,
       AGENT_STRIP_COPY,
       CHECKOUT_RETURN_COPY,
+      PLAN_LEGAL_DISCLOSURE,
       BLUEPRINT_PRESETS,
       generateBlueprintPreview("custom sensor wearable audio box"),
     ])
       .join("\n")
       .toLowerCase();
     expect(allCopy).not.toContain(word);
+  });
+
+  it("exposes legal disclosure routes and copy without forbidden words in PlanCardsClient and CheckoutReturnBanner", () => {
+    expect(PLAN_LEGAL_DISCLOSURE.prefix).toContain("Subscriptions renew automatically");
+    expect(PLAN_LEGAL_DISCLOSURE.links.map((l) => ({ label: l.label, href: l.href }))).toEqual([
+      { label: "Terms", href: "/legal/terms" },
+      { label: "Privacy Policy", href: "/legal/privacy" },
+      { label: "Refund Policy", href: "/legal/refunds" },
+    ]);
+    expect(CHECKOUT_RETURN_COPY.successTitle).toBeTruthy();
+    expect(CHECKOUT_RETURN_COPY.cancelledNotice).toBeTruthy();
+
+    const legalAndReturnText = collectStrings([PLAN_LEGAL_DISCLOSURE, CHECKOUT_RETURN_COPY])
+      .join("\n")
+      .toLowerCase();
+    for (const word of FORBIDDEN) {
+      expect(legalAndReturnText).not.toContain(word);
+    }
   });
 });

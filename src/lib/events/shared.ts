@@ -7,7 +7,24 @@
  */
 import { z } from "zod";
 
-export const EVENT_NAMES = ["page_view", "section_view", "cta_click", "plan_click", "form_start", "form_submit", "form_error", "example_open", "film_start", "film_scene", "sound_on"] as const;
+export const EVENT_NAMES = [
+  "page_view",
+  "section_view",
+  "cta_click",
+  "plan_click",
+  "form_start",
+  "form_submit",
+  "form_error",
+  "example_open",
+  "film_start",
+  "film_scene",
+  "sound_on",
+  "billing_toggle",
+  "checkout_start",
+  "checkout_complete",
+  "checkout_cancel",
+  "teardown_view",
+] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
 export const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const;
@@ -65,6 +82,61 @@ export function cleanDetail(d: EventDetail, ownHost = ""): EventDetail {
 
 /** One row of the funnel: counted in visits (a visit counts once per step). */
 export type FunnelCounts = { visits: number; reachedPricing: number; startedForm: number; sentForm: number; claimedPlace: number };
+
+/**
+ * Distinct-visit counts for teardown and billing checkout conversion events.
+ */
+export type ConversionCounts = {
+  teardownViews: number;
+  billingToggles: number;
+  checkoutStarts: number;
+  checkoutCompletes: number;
+  checkoutCancels: number;
+};
+
+/** Zeroed conversion counts used as a fallback when conversion data is absent. */
+export const EMPTY_CONVERSION_COUNTS: ConversionCounts = {
+  teardownViews: 0,
+  billingToggles: 0,
+  checkoutStarts: 0,
+  checkoutCompletes: 0,
+  checkoutCancels: 0,
+};
+
+/**
+ * Computes a percentage conversion rate from numerator and denominator counts.
+ *
+ * @param numerator - Count of visits completing the target step.
+ * @param denominator - Count of visits entering the baseline step.
+ * @returns Percentage rate (0-100+) or null when the denominator is not positive.
+ */
+export function conversionRate(numerator: number, denominator: number): number | null {
+  if (denominator <= 0 || numerator < 0) return null;
+  return (numerator / denominator) * 100;
+}
+
+/**
+ * Computes the checkout completion percentage from conversion counts.
+ *
+ * @param counts - Conversion counts containing checkoutStarts and checkoutCompletes.
+ * @returns Completion percentage or null when no checkout starts occurred.
+ */
+export function checkoutCompletionRate(counts: Pick<ConversionCounts, "checkoutStarts" | "checkoutCompletes">): number | null {
+  return conversionRate(counts.checkoutCompletes, counts.checkoutStarts);
+}
+
+/**
+ * Formats a conversion rate as a one-decimal percentage string for display.
+ *
+ * @param numerator - Count of visits completing the target step.
+ * @param denominator - Count of visits entering the baseline step.
+ * @returns Formatted percentage string or an en-dash when undefined.
+ */
+export function formatConversionRate(numerator: number, denominator: number): string {
+  const rate = conversionRate(numerator, denominator);
+  return rate === null ? "–" : `${rate.toFixed(1)}%`;
+}
+
 export type FunnelReport = {
   from: string;
   to: string;
@@ -72,4 +144,5 @@ export type FunnelReport = {
   days: (FunnelCounts & { day: string })[];
   total: FunnelCounts;
   bySource: (FunnelCounts & { referrer: string; campaign: string })[];
+  conversion?: ConversionCounts;
 };

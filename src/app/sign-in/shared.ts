@@ -38,13 +38,16 @@ export function safeNext(next: string | null | undefined): string {
 export const PUBLIC_FOLDERS = ["brand", "landing", "vendor"] as const;
 /** Files the app serves at the top level (the icons in src/app: favicon.ico, icon.svg, apple-icon.png; robots.txt and sitemap.xml if they are ever added). */
 const PUBLIC_FILES = new Set(["/favicon.ico", "/icon.svg", "/apple-icon.png", "/robots.txt", "/sitemap.xml"]);
+/** Public legal policy routes accessible without authentication. */
+const LEGAL_PATHS = new Set(["/legal/terms", "/legal/privacy", "/legal/refunds"]);
 const FILE_NAME = /^[^/]+\.[A-Za-z0-9]{1,8}$/;
 
-/** Paths a signed-out browser may open: the sign-in page, the welcome page, the API (route() answers 401 itself), short tracked links and static files. */
+/** Paths a signed-out browser may open: the sign-in page, the welcome page, legal policies, the API (route() answers 401 itself), short tracked links and static files. */
 export function isPublicPath(pathname: string): boolean {
   if (pathname === SIGN_IN_PATH || pathname.startsWith(`${SIGN_IN_PATH}/`)) return true;
   // the welcome page and its early-access confirmation page (/welcome/early)
   if (pathname === WELCOME_PATH || pathname.startsWith(`${WELCOME_PATH}/`)) return true;
+  if (LEGAL_PATHS.has(pathname)) return true;
   if (pathname === "/api" || pathname.startsWith("/api/")) return true;
   // Next.js's build output and image optimiser; in development also its hot reload and error overlay
   if (pathname.startsWith("/_next/static/") || pathname === "/_next/image" || pathname.startsWith("/_next/image/")) return true;

@@ -8,7 +8,7 @@
 import { audit, q } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { HttpError } from "@/lib/api/route";
-import { cleanDetail, cleanPath, type EventDetail, type EventName, type FunnelCounts, type FunnelReport } from "./shared";
+import { cleanDetail, cleanPath, type ConversionCounts, type EventDetail, type EventName, type FunnelCounts, type FunnelReport } from "./shared";
 
 export const RETENTION_KEY = "events.retentionDays";
 const DEFAULT_RETENTION_DAYS = 180;
@@ -101,12 +101,15 @@ export async function storeEvent(e: StoredEvent, req: Request): Promise<void> {
 
 /**
  * An event the server records itself (the early-access form's `form_submit`, which is also counted when it was sent
- * without script). Opt-out is respected; nothing here can fail the request that called it.
+ * without script, or server-side checkout events). Opt-out is respected; nothing here can fail the request that called it.
+ *
+ * @param req - Incoming request used for DNT/Sec-GPC opt-out checks and host resolution.
+ * @param e - Event descriptor with optional path (defaults to "/welcome"), section, visit, and detail.
  */
-export async function recordServerEvent(req: Request, e: { event: EventName; section?: string; visit?: string; detail?: EventDetail }): Promise<void> {
+export async function recordServerEvent(req: Request, e: { event: EventName; path?: string; section?: string; visit?: string; detail?: EventDetail }): Promise<void> {
   if (optedOut(req)) return;
   try {
-    await storeEvent({ event: e.event, path: "/welcome", section: e.section ?? "", visit: e.visit ?? "", detail: e.detail ?? {} }, req);
+    await storeEvent({ event: e.event, path: e.path ?? "/welcome", section: e.section ?? "", visit: e.visit ?? "", detail: e.detail ?? {} }, req);
   } catch (err) {
     console.warn(`[events] not stored: ${(err as Error)?.message ?? "error"}`);
   }
@@ -139,11 +142,39 @@ const VISITS_CTE = `WITH ev AS (
 const SUMS = `count(*) FILTER (WHERE viewed)::int AS visits, count(*) FILTER (WHERE pricing)::int AS pricing, count(*) FILTER (WHERE started)::int AS started,
   count(*) FILTER (WHERE sent)::int AS sent, count(*) FILTER (WHERE claimed)::int AS claimed`;
 
+type ConversionAgg = {
+  teardown_views: number;
+  billing_toggles: number;
+  checkout_starts: number;
+  checkout_completes: number;
+  checkout_cancels: number;
+};
+
+const CONVERSION_SQL = `WITH ev AS (
+    SELECT id, event, CASE WHEN visit <> '' THEN visit ELSE 'row:' || id END AS v
+    FROM site_events WHERE at >= $1::date AND at < $2::date + 1
+      AND event IN ('teardown_view', 'billing_toggle', 'checkout_start', 'checkout_complete', 'checkout_cancel')
+  )
+  SELECT
+    count(DISTINCT v) FILTER (WHERE event = 'teardown_view')::int AS teardown_views,
+    count(DISTINCT v) FILTER (WHERE event = 'billing_toggle')::int AS billing_toggles,
+    count(DISTINCT v) FILTER (WHERE event = 'checkout_start')::int AS checkout_starts,
+    count(DISTINCT v) FILTER (WHERE event = 'checkout_complete')::int AS checkout_completes,
+    count(DISTINCT v) FILTER (WHERE event = 'checkout_cancel')::int AS checkout_cancels
+  FROM ev`;
+
+/**
+ * Builds the admin funnel report for an inclusive UTC date range.
+ *
+ * @param from - Start date in YYYY-MM-DD format.
+ * @param to - End date in YYYY-MM-DD format.
+ * @returns Daily, total, by-source, and conversion funnel counts along with retention days.
+ */
 export async function funnelReport(from: string, to: string): Promise<FunnelReport> {
   if (!DAY.test(from) || !DAY.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) throw new HttpError(400, "Give the range as two dates, YYYY-MM-DD.");
   if (from > to) throw new HttpError(400, "The first day must not be after the last.");
   if ((Date.parse(to) - Date.parse(from)) / 86_400_000 + 1 > MAX_RANGE_DAYS) throw new HttpError(400, `Choose at most ${MAX_RANGE_DAYS} days.`);
-  const [days, total, bySource, keep] = await Promise.all([
+  const [days, total, bySource, conversionRows, keep] = await Promise.all([
     q<Agg & { day: string }>(
       `${VISITS_CTE} SELECT to_char(d, 'YYYY-MM-DD') AS day, ${SUMS}
        FROM generate_series($1::date, $2::date, interval '1 day') d LEFT JOIN visits v ON v.day = d::date GROUP BY d ORDER BY d`,
@@ -151,8 +182,17 @@ export async function funnelReport(from: string, to: string): Promise<FunnelRepo
     ),
     q<Agg>(`${VISITS_CTE} SELECT ${SUMS} FROM visits`, [from, to]),
     q<Agg & { referrer: string; campaign: string }>(`${VISITS_CTE} SELECT referrer, campaign, ${SUMS} FROM visits GROUP BY referrer, campaign ORDER BY count(*) FILTER (WHERE viewed) DESC, referrer, campaign LIMIT 100`, [from, to]),
+    q<ConversionAgg>(CONVERSION_SQL, [from, to]),
     retentionDays(),
   ]);
+  const conv = conversionRows[0];
+  const conversion: ConversionCounts = {
+    teardownViews: conv?.teardown_views ?? 0,
+    billingToggles: conv?.billing_toggles ?? 0,
+    checkoutStarts: conv?.checkout_starts ?? 0,
+    checkoutCompletes: conv?.checkout_completes ?? 0,
+    checkoutCancels: conv?.checkout_cancels ?? 0,
+  };
   return {
     from,
     to,
@@ -160,5 +200,6 @@ export async function funnelReport(from: string, to: string): Promise<FunnelRepo
     days: days.map((d) => ({ day: d.day, ...counts(d) })),
     total: counts(total[0]!),
     bySource: bySource.map((s) => ({ referrer: s.referrer, campaign: s.campaign, ...counts(s) })),
+    conversion,
   };
 }

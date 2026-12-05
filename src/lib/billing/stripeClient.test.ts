@@ -1,6 +1,13 @@
 import { createHmac } from "node:crypto";
+import Stripe from "stripe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { encodeStripeForm, stripeApiRequest, verifyStripeWebhookSignature, type ActiveStripeSettings } from "./stripeClient";
+import {
+  createStripeSdkClient,
+  encodeStripeForm,
+  stripeApiRequest,
+  verifyStripeWebhookSignature,
+  type ActiveStripeSettings,
+} from "./stripeClient";
 
 const TEST_SETTINGS: ActiveStripeSettings = {
   configured: true,
@@ -55,5 +62,44 @@ describe("stripeClient", () => {
     expect(result.id).toBe("cs_ok");
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(errSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates an official Stripe SDK client with default and custom apiBase routing", () => {
+    const defaultClient = createStripeSdkClient(TEST_SETTINGS);
+    expect(defaultClient).toBeInstanceOf(Stripe);
+    const defaultApi = (defaultClient as unknown as { _api: { host: string; protocol: string; port: string | number } })._api;
+    expect(defaultApi.host).toBe("api.stripe.com");
+    expect(defaultApi.protocol).toBe("https");
+    expect(String(defaultApi.port)).toBe("443");
+
+    const localClient = createStripeSdkClient({
+      ...TEST_SETTINGS,
+      apiBase: "http://127.0.0.1:4123",
+    });
+    expect(localClient).toBeInstanceOf(Stripe);
+    const localApi = (localClient as unknown as { _api: { host: string; protocol: string; port: string | number } })._api;
+    expect(localApi.host).toBe("127.0.0.1");
+    expect(localApi.protocol).toBe("http");
+    expect(Number(localApi.port)).toBe(4123);
+  });
+
+  it("delegates webhook verification to the official Stripe SDK when nowSeconds is omitted", () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const secret = "whsec_official_sdk_secret";
+    const payload = JSON.stringify({ id: "evt_sdk_123", type: "checkout.session.completed" });
+    const header = Stripe.webhooks.generateTestHeaderString({ payload, secret });
+
+    expect(verifyStripeWebhookSignature(payload, header, secret)).toBe(true);
+    expect(verifyStripeWebhookSignature(`${payload} `, header, secret)).toBe(false);
+    expect(verifyStripeWebhookSignature(payload, header, "whsec_wrong_secret")).toBe(false);
+    expect(verifyStripeWebhookSignature(payload, null, secret)).toBe(false);
+
+    const expiredHeader = Stripe.webhooks.generateTestHeaderString({
+      payload,
+      secret,
+      timestamp: Math.floor(Date.now() / 1000) - 900,
+    });
+    expect(verifyStripeWebhookSignature(payload, expiredHeader, secret, 300)).toBe(false);
+    expect(errSpy).toHaveBeenCalled();
   });
 });

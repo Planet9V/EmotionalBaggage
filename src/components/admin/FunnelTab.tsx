@@ -12,7 +12,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { EmptyState, LoadError, LoadingBlocks, SavedNote, useFlag } from "@/components/ui/states";
 import { messageOf } from "@/lib/queries";
 import { useFunnel, useSaveRetention } from "@/lib/admin/earlyAccessClient";
-import type { FunnelCounts } from "@/lib/events/shared";
+import {
+  EMPTY_CONVERSION_COUNTS,
+  formatConversionRate,
+  type ConversionCounts,
+  type FunnelCounts,
+} from "@/lib/events/shared";
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const daysAgo = (n: number) => day(new Date(Date.now() - n * 86_400_000));
@@ -25,8 +30,13 @@ const STEPS: { key: keyof FunnelCounts; label: string }[] = [
   { key: "claimedPlace", label: "Claimed place" },
 ];
 
-/** A step as a share of visits, one decimal; a dash with no visits. */
-const share = (n: number, visits: number) => (visits > 0 ? `${((n / visits) * 100).toFixed(1)}%` : "–");
+const CONVERSION_COLUMNS: { key: keyof ConversionCounts; label: string }[] = [
+  { key: "teardownViews", label: "Teardown views" },
+  { key: "billingToggles", label: "Billing toggles" },
+  { key: "checkoutStarts", label: "Checkout starts" },
+  { key: "checkoutCompletes", label: "Checkout completes" },
+  { key: "checkoutCancels", label: "Checkout cancels" },
+];
 
 function CountCells({ c }: { c: FunnelCounts }) {
   return (
@@ -34,7 +44,7 @@ function CountCells({ c }: { c: FunnelCounts }) {
       {STEPS.map((s) => (
         <TableCell key={s.key} className="text-right font-mono text-sm tabular-nums">
           {c[s.key]}
-          {s.key !== "visits" ? <span className="ml-1.5 text-xs text-muted">{share(c[s.key], c.visits)}</span> : null}
+          {s.key !== "visits" ? <span className="ml-1.5 text-xs text-muted">{formatConversionRate(c[s.key], c.visits)}</span> : null}
         </TableCell>
       ))}
     </>
@@ -53,6 +63,11 @@ function StepHeads() {
   );
 }
 
+/**
+ * Renders the Admin Funnel tab with daily, source, conversion, and retention panels.
+ *
+ * @returns The admin funnel reporting view.
+ */
 export function FunnelTab() {
   const [from, setFrom] = useState(daysAgo(29));
   const [to, setTo] = useState(day(new Date()));
@@ -61,6 +76,7 @@ export function FunnelTab() {
     setFrom(daysAgo(n - 1));
     setTo(day(new Date()));
   };
+  const conversion = report.data?.conversion ?? EMPTY_CONVERSION_COUNTS;
 
   return (
     <div className="space-y-4">
@@ -141,6 +157,38 @@ export function FunnelTab() {
                 </Table>
               </div>
             )}
+          </Panel>
+
+          <Panel
+            title="Checkout & teardown conversion"
+            description="Distinct-visit counts for hardware teardown views, billing interval toggles, and Stripe checkout steps."
+          >
+            <div className="overflow-x-auto rounded-xl border border-hairline">
+              <Table aria-label="Checkout and teardown conversion">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    {CONVERSION_COLUMNS.map((col) => (
+                      <TableHead key={col.key} className="text-right">
+                        {col.label}
+                      </TableHead>
+                    ))}
+                    <TableHead className="text-right">Checkout completion rate</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow data-testid="funnel-conversion">
+                    {CONVERSION_COLUMNS.map((col) => (
+                      <TableCell key={col.key} className="text-right font-mono text-sm tabular-nums">
+                        {conversion[col.key]}
+                      </TableCell>
+                    ))}
+                    <TableCell className="text-right font-mono text-sm tabular-nums">
+                      {formatConversionRate(conversion.checkoutCompletes, conversion.checkoutStarts)}
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
           </Panel>
 
           <RetentionForm days={report.data.retentionDays} />

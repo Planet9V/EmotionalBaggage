@@ -328,7 +328,12 @@ export default async function WelcomePage() {
         <div className={`${WRAP} flex flex-wrap items-center justify-between gap-x-8 gap-y-3 py-8 text-[15px] text-muted`}>
           <p className="text-secondary"><Wordmark size={20} textClassName="text-[15px] font-medium" /></p>
           <p className="max-w-[60ch]">{FOOTER.privacy}</p>
-          <Link href="/sign-in" data-track="cta:footer-signin" className="text-secondary hover:text-primary">Sign in</Link>
+          <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Link href="/legal/terms" data-track="cta:footer-terms" className="text-secondary hover:text-primary">Terms</Link>
+            <Link href="/legal/privacy" data-track="cta:footer-privacy" className="text-secondary hover:text-primary">Privacy</Link>
+            <Link href="/legal/refunds" data-track="cta:footer-refunds" className="text-secondary hover:text-primary">Refunds</Link>
+            <Link href="/sign-in" data-track="cta:footer-signin" className="text-secondary hover:text-primary">Sign in</Link>
+          </nav>
         </div>
       </footer>
     </div>

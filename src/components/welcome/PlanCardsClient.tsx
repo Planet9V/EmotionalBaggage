@@ -1,9 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { track } from "@/components/welcome/early/track";
 import type { PaidPlan } from "./Pricing";
+
+export const PLAN_LEGAL_DISCLOSURE = {
+  prefix: "Subscriptions renew automatically until cancelled. By starting checkout, you agree to our ",
+  links: [
+    { label: "Terms", href: "/legal/terms", track: "cta:pricing-terms" },
+    { label: "Privacy Policy", href: "/legal/privacy", track: "cta:pricing-privacy" },
+    { label: "Refund Policy", href: "/legal/refunds", track: "cta:pricing-refunds" },
+  ],
+  suffix: ".",
+} as const;
 
 export function annualAmountFor(monthlyPrice: number | null, yearlyPrice?: number | null): number | null {
   if (yearlyPrice !== undefined && yearlyPrice !== null && yearlyPrice > 0) {
@@ -30,9 +42,19 @@ export function PlanCardsClient({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState("");
 
+  const handleIntervalChange = (next: "month" | "year") => {
+    setInterval(next);
+    track("billing_toggle", { interval: next }, "pricing");
+  };
+
   const startCheckout = async (planKey: string) => {
     setBusyKey(planKey);
     setCheckoutError("");
+    track(
+      "checkout_start",
+      { plan: planKey === "studio" ? "studio" : "maker", interval, kind: "subscription" },
+      "pricing"
+    );
     try {
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
@@ -69,7 +91,7 @@ export function PlanCardsClient({
         >
           <button
             type="button"
-            onClick={() => setInterval("month")}
+            onClick={() => handleIntervalChange("month")}
             className={`rounded-md px-3 py-1.5 transition ${
               interval === "month" ? "bg-surface text-primary shadow-sm" : "text-secondary hover:text-primary"
             }`}
@@ -78,7 +100,7 @@ export function PlanCardsClient({
           </button>
           <button
             type="button"
-            onClick={() => setInterval("year")}
+            onClick={() => handleIntervalChange("year")}
             className={`rounded-md px-3 py-1.5 transition ${
               interval === "year" ? "bg-surface text-primary shadow-sm" : "text-secondary hover:text-primary"
             }`}
@@ -173,6 +195,33 @@ export function PlanCardsClient({
           );
         })}
       </ul>
+      <p className="mt-4 text-xs leading-relaxed text-muted">
+        {PLAN_LEGAL_DISCLOSURE.prefix}
+        <Link
+          href={PLAN_LEGAL_DISCLOSURE.links[0].href}
+          data-track={PLAN_LEGAL_DISCLOSURE.links[0].track}
+          className="text-secondary underline underline-offset-4 hover:text-primary"
+        >
+          {PLAN_LEGAL_DISCLOSURE.links[0].label}
+        </Link>
+        {", "}
+        <Link
+          href={PLAN_LEGAL_DISCLOSURE.links[1].href}
+          data-track={PLAN_LEGAL_DISCLOSURE.links[1].track}
+          className="text-secondary underline underline-offset-4 hover:text-primary"
+        >
+          {PLAN_LEGAL_DISCLOSURE.links[1].label}
+        </Link>
+        {", and "}
+        <Link
+          href={PLAN_LEGAL_DISCLOSURE.links[2].href}
+          data-track={PLAN_LEGAL_DISCLOSURE.links[2].track}
+          className="text-secondary underline underline-offset-4 hover:text-primary"
+        >
+          {PLAN_LEGAL_DISCLOSURE.links[2].label}
+        </Link>
+        {PLAN_LEGAL_DISCLOSURE.suffix}
+      </p>
     </div>
   );
 }

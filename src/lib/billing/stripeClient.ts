@@ -1,11 +1,12 @@
 /**
- * Zero-dependency Stripe REST API client and webhook signature verifier.
+ * Stripe client and webhook signature verifier backed by the official `stripe` Node SDK.
  *
- * Uses Node built-in `node:crypto` HMAC-SHA256 verification and `fetch` against
- * `settings.apiBase` with bounded retries (up to 3 attempts) so Stripe Checkout,
- * Customer Portal, and webhook handling run without external SDK dependencies.
+ * Uses `Stripe` and `Stripe.webhooks.signature.verifyHeader` alongside bounded-retry
+ * `fetch` helpers (up to 3 attempts) against `settings.apiBase` for Stripe Checkout,
+ * Customer Portal, and webhook handling.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import Stripe from "stripe";
 import type { StripeSettings } from "@/lib/admin/stripe";
 import { getPlanCatalogue } from "@/lib/admin/plans";
 
@@ -32,14 +33,46 @@ export type StripePortalSession = {
 const MAX_ATTEMPTS = 3;
 
 /**
+ * Instantiates an official `Stripe` Node SDK client configured for the active settings.
+ *
+ * Overrides `host`, `protocol`, and `port` when `settings.apiBase` differs from
+ * `https://api.stripe.com` (for example local test stand-ins or custom endpoints).
+ *
+ * Args:
+ *   settings: Active Stripe settings containing `secretKey` and `apiBase`.
+ *
+ * Returns:
+ *   Configured `Stripe` SDK client instance.
+ */
+export function createStripeSdkClient(settings: ActiveStripeSettings): Stripe {
+  const normalizedBase = settings.apiBase.replace(/\/+$/, "");
+  const config: Stripe.StripeConfig = {
+    maxNetworkRetries: MAX_ATTEMPTS - 1,
+    timeout: 15_000,
+  };
+  if (normalizedBase && normalizedBase !== "https://api.stripe.com") {
+    const parsed = new URL(normalizedBase);
+    const protocol: "http" | "https" = parsed.protocol === "http:" ? "http" : "https";
+    config.host = parsed.hostname;
+    config.protocol = protocol;
+    config.port = parsed.port ? Number(parsed.port) : protocol === "http" ? 80 : 443;
+  }
+  return new Stripe(settings.secretKey, config);
+}
+
+/**
  * Verifies a Stripe `Stripe-Signature` header (`t=...,v1=...`) against `rawBody`.
+ *
+ * Delegates to `Stripe.webhooks.signature.verifyHeader` when `nowSeconds` is omitted,
+ * and uses deterministic HMAC-SHA256 verification when `nowSeconds` is explicitly passed
+ * for clock-controlled tests.
  *
  * Args:
  *   rawBody: Exact raw UTF-8 request body string received from Stripe.
  *   signatureHeader: Value of the `stripe-signature` HTTP header.
  *   webhookSecret: Signing secret (`whsec_...`) from `getStripeSettings()`.
  *   toleranceSeconds: Maximum timestamp skew in seconds (default 300).
- *   nowSeconds: Optional Unix epoch timestamp override for tests.
+ *   nowSeconds: Optional Unix epoch timestamp override for deterministic tests.
  *
  * Returns:
  *   True when a matching v1 HMAC-SHA256 signature within tolerance is found.
@@ -49,9 +82,27 @@ export function verifyStripeWebhookSignature(
   signatureHeader: string | null,
   webhookSecret: string,
   toleranceSeconds = 300,
-  nowSeconds = Math.floor(Date.now() / 1000)
+  nowSeconds?: number
 ): boolean {
   if (!signatureHeader || !webhookSecret) return false;
+
+  if (nowSeconds === undefined) {
+    try {
+      return (
+        Stripe.webhooks.signature?.verifyHeader(
+          rawBody,
+          signatureHeader,
+          webhookSecret,
+          toleranceSeconds
+        ) ?? false
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[stripe] webhook signature verification failed: ${msg}`);
+      return false;
+    }
+  }
+
   const parts = signatureHeader.split(",").map((part) => part.trim());
   let timestamp = 0;
   const signatures: string[] = [];

@@ -7,6 +7,7 @@ import { ArrowRight, CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { track } from "@/components/welcome/early/track";
 import type { CreditSummary, SubscriptionRecord } from "@/lib/billing/subscriptions";
 import { api } from "@/lib/http";
 
@@ -34,6 +35,9 @@ export function BillingCard() {
   const startAction = async (kind: "portal" | "topup") => {
     setBusyAction(kind);
     setErr("");
+    if (kind === "topup") {
+      track("checkout_start", { kind: "credit_topup" }, "account");
+    }
     try {
       const endpoint = kind === "portal" ? "/api/billing/portal" : "/api/billing/topup";
       const res = await api<{ ok: boolean; url: string }>(endpoint, { method: "POST" });
@@ -87,6 +91,18 @@ export function BillingCard() {
               </Button>
             )}
           </div>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-hairline pt-3 text-xs text-muted">
+          <span>Billing policies:</span>
+          <Link href="/legal/terms" className="underline underline-offset-4 hover:text-primary">
+            Terms
+          </Link>
+          <Link href="/legal/privacy" className="underline underline-offset-4 hover:text-primary">
+            Privacy
+          </Link>
+          <Link href="/legal/refunds" className="underline underline-offset-4 hover:text-primary">
+            Refunds
+          </Link>
         </div>
       </Card>
     </div>
